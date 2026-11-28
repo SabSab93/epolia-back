@@ -56,6 +56,8 @@ const profileMock = {
   title: 'Developpeuse web',
   description: 'Creation de sites vitrines.',
   status: ProfileStatus.VISIBLE,
+  serviceSelectionRevision: 2,
+  travelRadiusKm: 8,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 };
@@ -178,6 +180,7 @@ describe('Student profile routes', () => {
       ...profileMock,
       domainId: null,
       status: ProfileStatus.DRAFT,
+      travelRadiusKm: null,
     });
 
     const response = await request(createTestApp())
@@ -191,6 +194,7 @@ describe('Student profile routes', () => {
     expect(response.body).toMatchObject({
       domainId: null,
       status: ProfileStatus.DRAFT,
+      travelRadiusKm: null,
     });
     expect(firstCallArg(prismaMock.studentProfile.create)).toMatchObject({
       data: { userId: userMock.id, status: ProfileStatus.DRAFT },
@@ -302,7 +306,9 @@ describe('Student profile routes', () => {
     expect(response.body).toMatchObject({
       userId: userMock.id,
       title: 'Developpeuse web',
+      travelRadiusKm: 8,
     });
+    expect(response.headers['cache-control']).toBe('private, no-store');
     expect(prismaMock.studentProfile.findUnique).toHaveBeenCalledWith({
       where: {
         userId: userMock.id,
@@ -322,7 +328,9 @@ describe('Student profile routes', () => {
       userId: userMock.id,
       title: 'Developpeuse web',
       status: ProfileStatus.VISIBLE,
+      serviceSelectionRevision: 2,
     });
+    expect(response.body).not.toHaveProperty('travelRadiusKm');
     // Public read: no SELECT ... FOR UPDATE on the profile, but one
     // consistent snapshot for all its reads.
     expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
@@ -390,8 +398,39 @@ describe('Student profile routes', () => {
         description: undefined,
         domainId: undefined,
         status: undefined,
+        travelRadiusKm: undefined,
       },
     });
+  });
+
+  it.each([-1, 0, 1.5, '8', true, {}, 2147483648])(
+    'rejects an invalid travel radius %p before writing the profile',
+    async (travelRadiusKm) => {
+      const response = await request(createTestApp())
+        .patch('/api/student-profiles/me')
+        .set('Authorization', `Bearer ${createAccessToken()}`)
+        .send({ travelRadiusKm });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('VALIDATION_ERROR');
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a radius update if the account was deleted after authentication', async () => {
+    prismaMock.user.findUnique
+      .mockResolvedValueOnce(userMock)
+      .mockResolvedValueOnce({ status: AccountStatus.DELETED });
+    prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
+
+    const response = await request(createTestApp())
+      .patch('/api/student-profiles/me')
+      .set('Authorization', `Bearer ${createAccessToken()}`)
+      .send({ travelRadiusKm: 8 });
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('ACCOUNT_NOT_ACTIVE');
+    expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
   });
 
   it('rejects profile update with an invalid domain id', async () => {

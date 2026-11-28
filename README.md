@@ -99,6 +99,23 @@ Les routes utilisent le préfixe `/api`. L'authentification locale, les profils 
 
 Le schéma Prisma couvre le MLD final, y compris les domaines dont les routes restent à développer.
 
+### Rayon de déplacement étudiant
+
+Le rayon est une préférence facultative du profil étudiant pour les prestations
+sur place. Il est accessible au propriétaire du profil, y compris au stade du brouillon.
+
+- `GET /api/student-profiles/me` renvoie `travelRadiusKm`, avec `null` si le
+  rayon n'a jamais été renseigné ou a été retiré.
+- `PATCH /api/student-profiles/me` enregistre et renvoie la valeur, par exemple
+  avec `{ "travelRadiusKm": 8 }`. Envoyer `null` pour la retirer et omettre le
+  champ pour garder la valeur existante.
+- La valeur est un nombre entier de kilomètres de 1 à 2 147 483 647 (limite
+  technique du stockage). Toute autre valeur renvoie `400 VALIDATION_ERROR`.
+
+La réponse du profil public exclut le rayon. Celui-ci n'est pas utilisé pour
+filtrer les missions. Le futur calcul utilisera une zone approximative choisie
+par l'étudiant. Les prestations à distance sont hors de ce critère.
+
 ## Confirmation de l'adresse e-mail
 
 Un code à 6 chiffres est envoyé par e-mail et saisi dans l'application (issue #76, puis passage du lien au code) :

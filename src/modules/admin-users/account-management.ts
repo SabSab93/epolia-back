@@ -245,7 +245,12 @@ export async function anonymizeUser(adminId: string, userId: string) {
     // Back to DRAFT so that no listing filtering on VISIBLE shows it.
     await tx.studentProfile.updateMany({
       where: { userId },
-      data: { title: null, description: null, status: ProfileStatus.DRAFT },
+      data: {
+        title: null,
+        description: null,
+        travelRadiusKm: null,
+        status: ProfileStatus.DRAFT,
+      },
     });
 
     const anonymized = await tx.user.update({

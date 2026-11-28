@@ -71,6 +71,21 @@ function cleanDomainId(value: unknown) {
   return domainId;
 }
 
+function cleanTravelRadiusKm(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value;
+
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 2147483647
+  ) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'travelRadiusKm is invalid');
+  }
+
+  return value;
+}
+
 function handleStudentProfilePrismaError(error: unknown): never {
   if (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -152,7 +167,10 @@ studentProfilesRouter.get(
       );
     }
 
-    response.status(200).json(profile);
+    response
+      .set('Cache-Control', 'private, no-store')
+      .status(200)
+      .json(profile);
   },
 );
 
@@ -212,7 +230,16 @@ studentProfilesRouter.get(
           );
         }
 
-        return profile;
+        return {
+          userId: profile.userId,
+          domainId: profile.domainId,
+          title: profile.title,
+          description: profile.description,
+          status: profile.status,
+          serviceSelectionRevision: profile.serviceSelectionRevision,
+          createdAt: profile.createdAt,
+          updatedAt: profile.updatedAt,
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -231,6 +258,7 @@ studentProfilesRouter.patch(
     const title = cleanOptionalText(body.title);
     const status = cleanProfileStatus(body.status);
     const domainId = cleanDomainId(body.domainId);
+    const travelRadiusKm = cleanTravelRadiusKm(body.travelRadiusKm);
 
     if (body.title !== undefined && !title) {
       throw new AppError(400, 'VALIDATION_ERROR', 'title must be a string');
@@ -245,6 +273,21 @@ studentProfilesRouter.patch(
     try {
       const profile = await prisma.$transaction(async (tx) => {
         const existingProfile = await lockStudentProfile(tx, authUser.id);
+        if (travelRadiusKm !== undefined) {
+          // Anonymization clears the radius under the same profile row lock.
+          // Recheck after locking in case it finished since authentication.
+          const owner = await tx.user.findUnique({
+            where: { id: authUser.id },
+            select: { status: true },
+          });
+          if (owner?.status !== AccountStatus.ACTIVE) {
+            throw new AppError(
+              403,
+              'ACCOUNT_NOT_ACTIVE',
+              'Account is not active',
+            );
+          }
+        }
         // Only moderation can lift a suspension.
         if (
           existingProfile.status === ProfileStatus.SUSPENDED &&
@@ -264,6 +307,7 @@ studentProfilesRouter.patch(
             domainId,
             title: title ?? undefined,
             description: cleanOptionalText(body.description),
+            travelRadiusKm,
             status:
               domainChanged && existingProfile.status === ProfileStatus.VISIBLE
                 ? ProfileStatus.DRAFT
@@ -278,7 +322,10 @@ studentProfilesRouter.patch(
         return updatedProfile;
       });
 
-      response.status(200).json(profile);
+      response
+        .set('Cache-Control', 'private, no-store')
+        .status(200)
+        .json(profile);
     } catch (error) {
       handleStudentProfilePrismaError(error);
     }

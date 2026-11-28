@@ -238,6 +238,7 @@ model StudentProfile {
   domainId                 String?       @map("domain_id") @db.Uuid
   title                    String?
   description              String?
+  travelRadiusKm           Int?          @map("travel_radius_km")
   status                   ProfileStatus @default(DRAFT)
   serviceSelectionRevision Int           @default(0) @map("service_selection_revision")
   createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
