@@ -21,6 +21,36 @@ Adapter les variables de `.env`, notamment `JWT_SECRET`. La configuration fourni
 
 La migration initiale du MLD final est prévue pour une base neuve. Une base utilisant les anciennes migrations nécessite une migration de transition pour conserver ses données.
 
+### Tarifs du parcours étudiant
+
+La migration `20261128170000_student_service_pricing` initialise les repères du
+classeur du 24 novembre 2026. Elle laisse les unités sans base en attente.
+Les repères importés donnent des bornes indicatives. Quand Epolia fixe un plafond
+pilote, le plancher vaut 90 % de ce plafond, arrondi au centime. Le montant et
+les sources du relevé de marché restent consultables. Les premiers plafonds
+pilotes sont de 40 € au forfait pour l’affiche de fête privée (`hors-cesu-159`)
+et de 30 €/h pour le conseil en présentation de CV (`hors-cesu-181`).
+Les choix du catalogue hors Cesu et leurs tarifs sont enregistrés par référence
+de prestation. Les spécialités historiques conservent leurs identifiants, leurs
+tarifs et leur API.
+
+- `GET /api/student-service-selection/me` renvoie les choix autorisés et la révision du brouillon.
+  `PUT` enregistre la sélection complète avec `{ "revision": "0", "specialtyIds": ["hors-cesu-192"] }`.
+- `GET /api/student-service-prices/me` renvoie les tarifs enregistrés, la base, sa provenance et les bornes par unité.
+  `PUT` enregistre les modifications avec `{ "prices": [{ "id": "hors-cesu-192", "pricingType": "HOURLY", "priceCents": 2500 }] }`.
+- `PUT /api/admin/service-price-guides/hors-cesu-192/FIXED` crée ou actualise le repère au forfait.
+  Envoyer `{ "baseCents": 8000, "area": "Grenoble" }` avec un jeton ADMIN.
+  Les champs `details` et `sourceUrl` sont facultatifs. Pour définir uniquement
+  un plafond pilote sur un repère existant, envoyer `{ "ceilingCents": 4000 }`.
+  La valeur `null` restaure la fourchette indicative du repère. Les tarifs déjà
+  enregistrés restent consultables.
+
+Une sélection devenue obsolète renvoie `409 SELECTION_CHANGED`. Relire l’état
+du compte avant de renvoyer un choix différent. Après une réponse interrompue,
+le `GET` indique les montants confirmés sur le compte. Une unité sans repère
+renvoie `409 PRICE_GUIDE_MISSING` et un prix hors bornes `400 PRICE_OUT_OF_RANGE`.
+Un lot invalide ne sauvegarde aucune ligne.
+
 ## Environnements
 
 Le projet utilise les mêmes variables pour les environnements local, développement et production. Les valeurs changent selon l'environnement, pas la structure de configuration.
