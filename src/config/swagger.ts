@@ -292,6 +292,66 @@ export const swaggerDocument = {
           },
         },
       },
+      StudentTravelRadiusKm: {
+        type: 'integer',
+        format: 'int32',
+        nullable: true,
+        minimum: 1,
+        maximum: 2147483647,
+        description:
+          'Private preference in kilometers for in-person services. Null means unset. The API does not calculate distances or filter missions using this value yet.',
+        example: 8,
+      },
+      StudentProfileUpdate: {
+        allOf: [
+          { $ref: '#/components/schemas/StudentProfileInput' },
+          {
+            type: 'object',
+            properties: {
+              travelRadiusKm: {
+                $ref: '#/components/schemas/StudentTravelRadiusKm',
+              },
+            },
+          },
+        ],
+      },
+      PublicStudentProfile: {
+        type: 'object',
+        required: [
+          'userId',
+          'domainId',
+          'title',
+          'description',
+          'status',
+          'serviceSelectionRevision',
+          'createdAt',
+          'updatedAt',
+        ],
+        properties: {
+          userId: { type: 'string', format: 'uuid' },
+          domainId: { type: 'string', format: 'uuid', nullable: true },
+          title: { type: 'string', nullable: true },
+          description: { type: 'string', nullable: true },
+          status: { type: 'string', enum: ['DRAFT', 'VISIBLE', 'SUSPENDED'] },
+          serviceSelectionRevision: { type: 'integer' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OwnStudentProfile: {
+        allOf: [
+          { $ref: '#/components/schemas/PublicStudentProfile' },
+          {
+            type: 'object',
+            required: ['travelRadiusKm'],
+            properties: {
+              travelRadiusKm: {
+                $ref: '#/components/schemas/StudentTravelRadiusKm',
+              },
+            },
+          },
+        ],
+      },
       StudentSpecialtyInput: {
         type: 'object',
         required: ['specialtyId', 'pricingType', 'priceCents'],

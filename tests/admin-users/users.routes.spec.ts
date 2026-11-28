@@ -823,6 +823,7 @@ describe('Users routes', () => {
       data: {
         title: null,
         description: null,
+        travelRadiusKm: null,
         status: ProfileStatus.DRAFT,
       },
     });

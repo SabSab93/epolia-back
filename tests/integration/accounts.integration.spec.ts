@@ -1,5 +1,10 @@
 import { randomUUID, scryptSync } from 'node:crypto';
-import { AccountStatus, UserRole } from '@prisma/client';
+import {
+  AccountStatus,
+  ProfileStatus,
+  UserRole,
+  VerificationStatus,
+} from '@prisma/client';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
@@ -221,6 +226,121 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
     expect(registered.status).toBe(201);
     return registered;
   }
+
+  it('preserves a historical student profile with an unset travel radius', async () => {
+    const profile = await prisma.studentProfile.findUniqueOrThrow({
+      where: { userId: '10000000-0000-4000-8000-000000000001' },
+    });
+    expect(profile).toMatchObject({
+      domainId: '10000000-0000-4000-8000-000000000003',
+      travelRadiusKm: null,
+    });
+  });
+
+  it('persists a private travel radius after login and lets its owner remove it', async () => {
+    const student = await registerForRoleActivation(UserRole.STUDENT);
+    const authorization = `Bearer ${student.body.accessToken}`;
+    const profilePath = '/api/student-profiles/me';
+    const created = await request(app)
+      .post('/api/student-profiles')
+      .set('Authorization', authorization)
+      .send({});
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({
+      travelRadiusKm: null,
+      status: ProfileStatus.DRAFT,
+    });
+
+    const update = (data: object) =>
+      request(app)
+        .patch(profilePath)
+        .set('Authorization', authorization)
+        .send(data);
+    for (const travelRadiusKm of [1, 2147483647, 8]) {
+      const saved = await update({ travelRadiusKm });
+      expect(saved.status).toBe(200);
+      expect(saved.body.travelRadiusKm).toBe(travelRadiusKm);
+    }
+    expect((await update({ title: 'Mon profil' })).body.travelRadiusKm).toBe(8);
+
+    const login = await request(app).post('/api/auth/login').send({
+      email: student.body.user.email,
+      password: testRegistration.password,
+    });
+    expect(login.status).toBe(200);
+    const afterLogin = await request(app)
+      .get(profilePath)
+      .set('Authorization', `Bearer ${login.body.accessToken}`);
+    expect(afterLogin.status).toBe(200);
+    expect(afterLogin.body.travelRadiusKm).toBe(8);
+
+    const userId: string = student.body.user.id;
+    await prisma.studentProfile.update({
+      where: { userId },
+      data: { domainId, status: ProfileStatus.VISIBLE },
+    });
+    await prisma.studentVerification.create({
+      data: {
+        studentId: userId,
+        status: VerificationStatus.APPROVED,
+        schoolDocumentStorageKey: 'test/radius-verification',
+      },
+    });
+    const publicProfile = await request(app).get(
+      `/api/users/${userId}/student-profile`,
+    );
+    expect(publicProfile.status).toBe(200);
+    expect(publicProfile.body.title).toBe('Mon profil');
+    expect(publicProfile.body).not.toHaveProperty('travelRadiusKm');
+
+    const otherStudent = await registerForRoleActivation(UserRole.STUDENT);
+    const otherAuthorization = `Bearer ${otherStudent.body.accessToken}`;
+    const otherDraft = await request(app)
+      .post('/api/student-profiles')
+      .set('Authorization', otherAuthorization)
+      .send({});
+    expect(otherDraft.status).toBe(201);
+    const otherProfile = await request(app)
+      .get(profilePath)
+      .set('Authorization', otherAuthorization);
+    expect(otherProfile.status).toBe(200);
+    expect(otherProfile.body).toMatchObject({
+      userId: otherStudent.body.user.id,
+      travelRadiusKm: null,
+    });
+
+    const cleared = await update({ travelRadiusKm: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.travelRadiusKm).toBeNull();
+    expect(
+      await prisma.studentProfile.findUniqueOrThrow({
+        where: { userId },
+      }),
+    ).toMatchObject({ travelRadiusKm: null, title: 'Mon profil' });
+  });
+
+  it('limits radius access to an authenticated student', async () => {
+    const profilePath = '/api/student-profiles/me';
+    const customer = await registerForRoleActivation(UserRole.CUSTOMER);
+    const authorization = `Bearer ${customer.body.accessToken}`;
+    expect((await request(app).get(profilePath)).status).toBe(401);
+    expect(
+      (await request(app).patch(profilePath).send({ travelRadiusKm: 8 }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await request(app).get(profilePath).set('Authorization', authorization))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .patch(profilePath)
+          .set('Authorization', authorization)
+          .send({ travelRadiusKm: 8 })
+      ).status,
+    ).toBe(403);
+  });
 
   it.each([
     [UserRole.CUSTOMER, UserRole.STUDENT],

@@ -17,7 +17,12 @@ export const studentsPaths = {
       responses: {
         201: {
           description:
-            'Student profile created. domainId is null when omitted.',
+            'Student profile created. domainId is null when omitted. The travel radius is unset.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+            },
+          },
         },
         400: { description: 'Validation error' },
         401: { description: 'Authentication required' },
@@ -33,8 +38,12 @@ export const studentsPaths = {
       security: [{ bearerAuth: [] }],
       responses: {
         200: {
-          description:
-            'Authenticated student profile found. domainId may be null.',
+          description: 'Authenticated student profile found.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+            },
+          },
         },
         401: { description: 'Authentication required' },
         403: { description: 'Forbidden' },
@@ -43,18 +52,27 @@ export const studentsPaths = {
     },
     patch: {
       summary: 'Update the authenticated student profile',
+      description:
+        'Omit travelRadiusKm to keep the current value or set it to null to clear it.',
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       requestBody: {
         required: true,
         content: {
           'application/json': {
-            schema: { $ref: '#/components/schemas/StudentProfileInput' },
+            schema: { $ref: '#/components/schemas/StudentProfileUpdate' },
           },
         },
       },
       responses: {
-        200: { description: 'Student profile updated' },
+        200: {
+          description: 'Student profile updated',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+            },
+          },
+        },
         400: { description: 'Validation error' },
         401: { description: 'Authentication required' },
         403: {
@@ -71,7 +89,14 @@ export const studentsPaths = {
       tags: ['StudentProfile'],
       parameters: [{ $ref: '#/components/parameters/UserId' }],
       responses: {
-        200: { description: 'Student profile found' },
+        200: {
+          description: 'Student profile found. The travel radius is private.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/PublicStudentProfile' },
+            },
+          },
+        },
         400: { description: 'Invalid userId' },
         404: {
           description:
