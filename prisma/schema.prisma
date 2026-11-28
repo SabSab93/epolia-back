@@ -234,18 +234,20 @@ model Specialty {
 }
 
 model StudentProfile {
-  userId      String        @id @map("user_id") @db.Uuid
-  domainId    String?       @map("domain_id") @db.Uuid
-  title       String?
-  description String?
-  status      ProfileStatus @default(DRAFT)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  userId                   String        @id @map("user_id") @db.Uuid
+  domainId                 String?       @map("domain_id") @db.Uuid
+  title                    String?
+  description              String?
+  status                   ProfileStatus @default(DRAFT)
+  serviceSelectionRevision Int           @default(0) @map("service_selection_revision")
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   domain          Domain?                @relation(fields: [domainId], references: [id], onDelete: Restrict)
   taxProfile      StudentTaxProfile?
   specialties     StudentSpecialty[]
+  serviceChoices  StudentServiceChoice[]
   hobbies         StudentHobby[]
   educations      StudentEducation[]
   portfolioItems  StudentPortfolioItem[]
@@ -788,8 +790,43 @@ model NonCesuServiceCandidate {
   family           String
   description      String
   offers           OfferServiceCandidate[]
+  priceGuides      ServicePriceGuide[]
+  studentChoices   StudentServiceChoice[]
 
   @@map("non_cesu_service_candidates")
+}
+
+model ServicePriceGuide {
+  serviceReference Int         @map("service_reference")
+  pricingType      PricingType @map("pricing_type")
+  baseCents        Int         @map("base_cents")
+  ceilingCents     Int?        @map("ceiling_cents")
+  recommended      Boolean     @default(false)
+  area             String?
+  sampleCount      Int?        @map("sample_count")
+  qualification    String?
+  details          String?
+  sourceUrl        String?     @map("source_url")
+  observedOn       DateTime?   @map("observed_on") @db.Date
+
+  service NonCesuServiceCandidate @relation(fields: [serviceReference], references: [reference], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([serviceReference, pricingType])
+  @@map("service_price_guides")
+}
+
+model StudentServiceChoice {
+  studentId        String       @map("student_id") @db.Uuid
+  serviceReference Int          @map("service_reference")
+  pricingType      PricingType? @map("pricing_type")
+  priceCents       Int?         @map("price_cents")
+
+  student StudentProfile          @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  service NonCesuServiceCandidate @relation(fields: [serviceReference], references: [reference], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([studentId, serviceReference])
+  @@index([serviceReference])
+  @@map("student_service_choices")
 }
 
 model OfferServiceCandidate {
