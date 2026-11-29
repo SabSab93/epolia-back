@@ -487,6 +487,7 @@ databaseTests(
       for (const entry of catalog.body) {
         expect(Object.keys(entry).sort()).toEqual([
           'description',
+          'domainId',
           'family',
           'id',
           'label',
@@ -498,12 +499,32 @@ databaseTests(
       }
       expect(catalog.body[0]).toMatchObject({
         id: 'hors-cesu-101',
+        domainId: 'catalogue:decoration-interieure',
         label: 'Conseil en décoration intérieure',
         studyDomain: 'Architecture et design d’espace',
         otherStudyDomain: null,
         trainingExamples: expect.stringContaining('DN MADE'),
         description: expect.stringContaining('Exclure plans techniques'),
       });
+      expect(catalog.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'hors-cesu-166',
+            family: 'Sites web et publication en ligne',
+            domainId: 'catalogue:Web et projets numériques personnels',
+          }),
+          expect.objectContaining({
+            id: 'hors-cesu-180',
+            family: 'Organisation et événements privés',
+            domainId: 'catalogue:Organisation et événements privés',
+          }),
+          expect.objectContaining({
+            id: 'hors-cesu-199',
+            family: 'Création numérique et 3D',
+            domainId: 'catalogue:creation-numerique-3d',
+          }),
+        ]),
+      );
       const offerId = 'ENS.14777:AF.130823';
       const design = await request(app)
         .get(base + 'offers/' + offerId + '/candidates')
@@ -527,6 +548,23 @@ databaseTests(
           ),
       );
     });
+
+    it.each([
+      ['ENS.1343:AF.103675', [110]],
+      ['ENS.19105:AF.52695', [166, 180]],
+      ['ENS.19105:AF.87381', [161, 162, 163, 164, 167]],
+      ['ENS.23533:AF.133640:full-stack', [161, 162, 163, 164, 167]],
+    ] as const)(
+      'preserves candidate references for the catalog offer %s',
+      async (offerId, references) => {
+        const result = await request(app)
+          .get('/api/education-catalog/offers/' + offerId + '/candidates')
+          .expect(200);
+        expect(
+          result.body.candidates.map(({ id }: { id: string }) => id),
+        ).toEqual(references.map((reference) => 'hors-cesu-' + reference));
+      },
+    );
 
     it('saves a specific catalog offer without opening specialties, including on later PATCHes', async () => {
       const campusId = 'ENS.23533';

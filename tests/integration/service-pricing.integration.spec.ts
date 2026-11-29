@@ -6,6 +6,7 @@ import request from 'supertest';
 import { config } from '@/config/env';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { adminPriceGuidesRouter } from '@/modules/catalog/admin-price-guides.routes';
+import { educationDirectoryRouter } from '@/modules/catalog/education-directory.routes';
 import { studentServiceChoicesRouter } from '@/modules/students/service-choices/student-service-choices.routes';
 import { prisma } from '@/prisma/client';
 
@@ -20,7 +21,12 @@ const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
 describeDatabase('Student service pricing', () => {
   const app = express();
   app.use(express.json());
-  app.use('/api', studentServiceChoicesRouter, adminPriceGuidesRouter);
+  app.use(
+    '/api',
+    studentServiceChoicesRouter,
+    adminPriceGuidesRouter,
+    educationDirectoryRouter,
+  );
   app.use(errorHandler);
   const selectionPath = '/api/student-service-selection/me';
   const pricesPath = '/api/student-service-prices/me';
@@ -111,7 +117,7 @@ describeDatabase('Student service pricing', () => {
         .send({ revision: '0', specialtyIds: [photo] })
         .expect(409);
       await put(selectionPath, student.token)
-        .send({ revision: '1', specialtyIds: [photo, 'hors-cesu-106'] })
+        .send({ revision: '1', specialtyIds: [photo, 'hors-cesu-121'] })
         .expect(403);
       await put(selectionPath, student.token)
         .send({ revision: '0', specialtyIds: [photo, makeup] })
@@ -179,6 +185,64 @@ describeDatabase('Student service pricing', () => {
       await prisma.user.deleteMany({
         where: { id: { in: [student.id, other.id, admin.id] } },
       });
+    }
+  });
+
+  it('keeps the group ID, selected service and saved price when a catalog family is renamed', async () => {
+    const student = await account(UserRole.STUDENT);
+    const offerId = await linkTraining(student.id, [110]);
+    const familyKey = 'beaute-maquillage';
+    const initialLabel = 'Beauté et maquillage';
+    const domainId = 'catalogue:' + familyKey;
+    const newLabel = 'Libellé de catalogue pour le test';
+    const savedPrice = {
+      id: makeup,
+      pricingType: PricingType.FIXED,
+      priceCents: 5500,
+    };
+
+    try {
+      const initial = await put(selectionPath, student.token)
+        .send({ revision: '0', specialtyIds: [makeup] })
+        .expect(200);
+      expect(initial.body.domains).toEqual([
+        { id: domainId, label: initialLabel },
+      ]);
+      await put(pricesPath, student.token)
+        .send({ prices: [savedPrice] })
+        .expect(200);
+
+      await prisma.nonCesuServiceCandidate.updateMany({
+        where: { familyKey },
+        data: { family: newLabel },
+      });
+
+      const catalog = await request(app)
+        .get('/api/education-catalog/candidates')
+        .expect(200);
+      expect(catalog.body).toContainEqual(
+        expect.objectContaining({ id: makeup, domainId, family: newLabel }),
+      );
+      const selection = await get(selectionPath, student.token).expect(200);
+      const service = { id: makeup, domainId, domainLabel: newLabel };
+      expect(selection.body).toMatchObject({
+        revision: initial.body.revision,
+        domains: [{ id: domainId, label: newLabel }],
+        eligible: [service],
+        selected: [service],
+      });
+      const prices = await get(pricesPath, student.token).expect(200);
+      expect(prices.body).toEqual([
+        expect.objectContaining({ ...service, ...savedPrice }),
+      ]);
+    } finally {
+      await prisma.nonCesuServiceCandidate.updateMany({
+        where: { familyKey, family: newLabel },
+        data: { family: initialLabel },
+      });
+      await prisma.offerServiceCandidate.deleteMany({ where: { offerId } });
+      await prisma.educationDirectoryCampus.delete({ where: { id: offerId } });
+      await prisma.user.delete({ where: { id: student.id } });
     }
   });
 

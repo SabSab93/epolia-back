@@ -109,20 +109,26 @@ const previewSelect = {
   description: true,
 } as const;
 
+export function catalogServiceDomainId(familyKey: string) {
+  return 'catalogue:' + familyKey;
+}
+
 export async function listServiceCandidates() {
   const services = await prisma.nonCesuServiceCandidate.findMany({
     select: {
       ...previewSelect,
       family: true,
+      familyKey: true,
       studyDomain: true,
       otherStudyDomain: true,
       trainingExamples: true,
     },
     orderBy: { reference: 'asc' },
   });
-  return services.map((service) => ({
+  return services.map(({ familyKey, ...service }) => ({
     ...service,
     id: 'hors-cesu-' + service.reference,
+    domainId: catalogServiceDomainId(familyKey),
   }));
 }
 
