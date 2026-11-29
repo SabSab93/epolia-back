@@ -7,8 +7,9 @@
   "license": "UNLICENSED",
   "scripts": {
     "dev": "ts-node -r tsconfig-paths/register src/server.ts",
-    "build": "rm -rf dist *.tsbuildinfo && tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "build": "rm -rf dist *.tsbuildinfo && node node_modules/typescript-native/bin/tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
     "start": "node dist/server.js",
+    "typecheck": "node node_modules/typescript-native/bin/tsc --noEmit",
     "lint": "eslint \"src/**/*.ts\" --ignore-pattern \"**/*.spec.ts\"",
     "test": "jest",
     "catalog:import": "ts-node -r tsconfig-paths/register prisma/seed-catalog.ts",
@@ -59,7 +60,8 @@
     "ts-node": "^10.9.2",
     "tsc-alias": "^1.9.10",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.7.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-native": "npm:typescript@^7.0.2",
     "typescript-eslint": "^8.73.0"
   },
   "jest": {
