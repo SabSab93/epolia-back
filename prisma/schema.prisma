@@ -789,6 +789,7 @@ model NonCesuServiceCandidate {
   otherStudyDomain String?                 @map("other_study_domain")
   trainingExamples String                  @map("training_examples")
   family           String
+  familyKey        String                  @map("family_key")
   description      String
   offers           OfferServiceCandidate[]
   priceGuides      ServicePriceGuide[]

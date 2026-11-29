@@ -1,22 +1,31 @@
 import type { PricingType, Prisma } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
-import { getCatalogOffer } from '@/modules/catalog/education-directory';
+import {
+  catalogServiceDomainId,
+  getCatalogOffer,
+} from '@/modules/catalog/education-directory';
 import {
   currentEducationWhere,
   getStudentProfile,
 } from '@/modules/students/eligibility';
 
-export const serviceIdentity = { reference: true, label: true, family: true };
+export const serviceIdentity = {
+  reference: true,
+  label: true,
+  family: true,
+  familyKey: true,
+};
 
 export function describeService(service: {
   reference: number;
   label: string;
   family: string;
+  familyKey: string;
 }) {
   return {
     id: 'hors-cesu-' + service.reference,
     label: service.label,
-    domainId: 'catalogue:' + service.family,
+    domainId: catalogServiceDomainId(service.familyKey),
     domainLabel: service.family,
   };
 }
