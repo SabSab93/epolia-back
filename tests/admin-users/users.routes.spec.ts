@@ -43,6 +43,7 @@ jest.mock('@/prisma/client', () => {
     favorite: { deleteMany: jest.fn() },
     studentEducation: { deleteMany: jest.fn() },
     studentSpecialty: { deleteMany: jest.fn() },
+    studentSpecialtySuggestion: { deleteMany: jest.fn() },
     studentHobby: { deleteMany: jest.fn() },
     studentPortfolioItem: { deleteMany: jest.fn() },
     studentAvailability: { deleteMany: jest.fn() },
@@ -122,6 +123,7 @@ type PrismaMock = {
   favorite: { deleteMany: SingleArgMock };
   studentEducation: { deleteMany: SingleArgMock };
   studentSpecialty: { deleteMany: SingleArgMock };
+  studentSpecialtySuggestion: { deleteMany: SingleArgMock };
   studentHobby: { deleteMany: SingleArgMock };
   studentPortfolioItem: { deleteMany: SingleArgMock };
   studentAvailability: { deleteMany: SingleArgMock };
@@ -809,6 +811,7 @@ describe('Users routes', () => {
     for (const studentData of [
       prismaMock.studentEducation,
       prismaMock.studentSpecialty,
+      prismaMock.studentSpecialtySuggestion,
       prismaMock.studentHobby,
       prismaMock.studentPortfolioItem,
       prismaMock.studentAvailability,

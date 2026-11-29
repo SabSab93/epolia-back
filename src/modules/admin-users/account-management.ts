@@ -235,6 +235,9 @@ export async function anonymizeUser(adminId: string, userId: string) {
     });
     await tx.studentEducation.deleteMany({ where: { studentId: userId } });
     await tx.studentSpecialty.deleteMany({ where: { studentId: userId } });
+    await tx.studentSpecialtySuggestion.deleteMany({
+      where: { studentId: userId },
+    });
     await tx.studentHobby.deleteMany({ where: { studentId: userId } });
     await tx.studentPortfolioItem.deleteMany({ where: { studentId: userId } });
     await tx.studentAvailability.deleteMany({ where: { studentId: userId } });

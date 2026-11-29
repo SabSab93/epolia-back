@@ -13,6 +13,10 @@ export const maxLength = {
   profileDescription: 2000,
   educationText: 150, // education title, school, level
   pricingDetails: 500,
+  specialtySuggestionDomainId: 200,
+  specialtySuggestionName: 100,
+  specialtySuggestionDescription: 2000,
+  specialtySuggestionRejectionReason: 1000,
 } as const;
 
 export const maxEducationsPerStudent = 20;

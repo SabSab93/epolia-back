@@ -139,6 +139,7 @@ model User {
   notifications            Notification[]
   adminAuditLogs           AdminAuditLog[]
   emailVerificationCodes   EmailVerificationCode[]
+  reviewedSpecialtySuggestions StudentSpecialtySuggestion[] @relation("SpecialtySuggestionReviewer")
 
   @@map("users")
 }
@@ -233,6 +234,37 @@ model Specialty {
   @@map("specialties")
 }
 
+enum SpecialtySuggestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model StudentSpecialtySuggestion {
+  id          String                    @id @default(uuid()) @db.Uuid
+  studentId   String                    @map("student_id") @db.Uuid
+  familyKey   String                    @map("family_key")
+  name        String                    @db.VarChar(100)
+  nameKey     String                    @map("name_key")
+  description String                    @db.VarChar(2000)
+  status      SpecialtySuggestionStatus @default(PENDING)
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reviewedAt           DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewedById         String?   @map("reviewed_by_id") @db.Uuid
+  rejectionReason      String?   @map("rejection_reason") @db.VarChar(1000)
+  serviceReference     Int?      @map("service_reference")
+  decisionEmailSentAt  DateTime? @map("decision_email_sent_at") @db.Timestamptz(6)
+
+  student  StudentProfile           @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  reviewer User?                    @relation("SpecialtySuggestionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  service  NonCesuServiceCandidate?  @relation(fields: [serviceReference], references: [reference], onDelete: Restrict)
+
+  @@unique([studentId, familyKey, nameKey])
+  @@index([status, createdAt, id])
+  @@map("student_specialty_suggestions")
+}
+
 model StudentProfile {
   userId                   String        @id @map("user_id") @db.Uuid
   domainId                 String?       @map("domain_id") @db.Uuid
@@ -258,6 +290,7 @@ model StudentProfile {
   missions        Mission[]
   dac7ReportLines Dac7ReportLine[]
   verifications   StudentVerification[]
+  specialtySuggestions StudentSpecialtySuggestion[]
 
   @@index([domainId])
   @@map("student_profiles")
@@ -794,6 +827,7 @@ model NonCesuServiceCandidate {
   offers           OfferServiceCandidate[]
   priceGuides      ServicePriceGuide[]
   studentChoices   StudentServiceChoice[]
+  suggestions      StudentSpecialtySuggestion[]
 
   @@map("non_cesu_service_candidates")
 }

@@ -28,7 +28,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * not that it reached the inbox. Logs only the error type: Resend messages can
  * contain the recipient address.
  */
-export async function sendEmail(email: Email): Promise<void> {
+export async function sendEmail(
+  email: Email,
+  idempotencyKey?: string,
+): Promise<void> {
   if (!config.resendApiKey || !config.emailFrom) {
     throw new AppError(
       503,
@@ -41,10 +44,11 @@ export async function sendEmail(email: Email): Promise<void> {
   let failure: string | undefined;
 
   try {
-    const { error } = await withTimeout(
-      resend.emails.send({ from: config.emailFrom, ...email }),
-      sendTimeoutMs,
-    );
+    const message = { from: config.emailFrom, ...email };
+    const sending = idempotencyKey
+      ? resend.emails.send(message, { idempotencyKey })
+      : resend.emails.send(message);
+    const { error } = await withTimeout(sending, sendTimeoutMs);
     failure = error ? error.name || 'resend_error' : undefined;
   } catch (error) {
     failure = error instanceof Error ? error.name : 'unknown';

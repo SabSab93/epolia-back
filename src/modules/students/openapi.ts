@@ -1,4 +1,108 @@
+import { maxLength } from '@/validation/input-limits';
+
 export const studentsPaths = {
+  '/api/admin/student-specialty-suggestions': {
+    get: {
+      summary:
+        'List suggestions for review or decisions with an e-mail pending',
+      tags: ['StudentSpecialty'],
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          in: 'query',
+          name: 'email',
+          schema: { type: 'string', enum: ['pending'] },
+        },
+      ],
+      responses: {
+        200: {
+          description:
+            'Up to 50 suggestions with their author, catalog domain and decision details',
+        },
+        400: { description: 'Invalid e-mail filter' },
+        401: { description: 'Authentication required' },
+        403: { description: 'Administrator role required' },
+      },
+    },
+  },
+  '/api/admin/student-specialty-suggestions/{suggestionId}/decision': {
+    post: {
+      summary: 'Record an addition or refusal and send the student an e-mail',
+      description:
+        'APPROVED requires an existing catalog service in the same domain with the proposed name. REJECTED requires a student-facing reason included in the e-mail. Repeat the same decision to retry a pending e-mail. SENT means acceptance by the mail provider.',
+      tags: ['StudentSpecialty'],
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          in: 'path',
+          name: 'suggestionId',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  type: 'object',
+                  required: ['status', 'serviceId'],
+                  properties: {
+                    status: { type: 'string', enum: ['APPROVED'] },
+                    serviceId: { type: 'string', example: 'hors-cesu-166' },
+                  },
+                },
+                {
+                  type: 'object',
+                  required: ['status', 'reason'],
+                  properties: {
+                    status: { type: 'string', enum: ['REJECTED'] },
+                    reason: {
+                      type: 'string',
+                      maxLength: maxLength.specialtySuggestionRejectionReason,
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description:
+            'Decision recorded, with its reviewer and current e-mail status',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string', format: 'uuid' },
+                  status: { type: 'string', enum: ['APPROVED', 'REJECTED'] },
+                  reviewedAt: { type: 'string', format: 'date-time' },
+                  reviewedById: { type: 'string', format: 'uuid' },
+                  emailStatus: {
+                    type: 'string',
+                    enum: ['SENT', 'PENDING', 'AWAITING_VERIFIED_EMAIL'],
+                  },
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'Invalid identifier, status, service or reason' },
+        401: { description: 'Authentication required' },
+        403: { description: 'Active administrator account required' },
+        404: { description: 'Suggestion not found' },
+        409: {
+          description:
+            'Conflicting decision or matching service not added to the catalog',
+        },
+      },
+    },
+  },
   '/api/student-profiles': {
     post: {
       summary: 'Create the authenticated student profile',
@@ -101,6 +205,77 @@ export const studentsPaths = {
         404: {
           description:
             'Profile absent, owner inactive, not visible, unverified or with ineligible specialties',
+        },
+      },
+    },
+  },
+  '/api/student-specialty-suggestions': {
+    post: {
+      summary: 'Suggest a missing service in a catalog domain',
+      description:
+        'Use the domainId from GET /api/education-catalog/candidates. The suggestion is private and awaits review. It does not change the catalog or the student’s selection.',
+      tags: ['StudentSpecialty'],
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['domainId', 'name', 'description'],
+              properties: {
+                domainId: {
+                  type: 'string',
+                  maxLength: maxLength.specialtySuggestionDomainId,
+                  example: 'catalogue:Web et projets numériques personnels',
+                },
+                name: {
+                  type: 'string',
+                  maxLength: maxLength.specialtySuggestionName,
+                },
+                description: {
+                  type: 'string',
+                  maxLength: maxLength.specialtySuggestionDescription,
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        201: {
+          description: 'Suggestion recorded and pending review',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: [
+                  'id',
+                  'domainId',
+                  'name',
+                  'description',
+                  'status',
+                  'createdAt',
+                ],
+                properties: {
+                  id: { type: 'string', format: 'uuid' },
+                  domainId: { type: 'string' },
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  status: { type: 'string', enum: ['PENDING'] },
+                  createdAt: { type: 'string', format: 'date-time' },
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'Validation error' },
+        401: { description: 'Authentication required' },
+        403: { description: 'Active student account required' },
+        404: { description: 'Catalog domain or student profile not found' },
+        409: {
+          description:
+            'Service already listed or already suggested by this student',
         },
       },
     },
