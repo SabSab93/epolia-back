@@ -37,6 +37,17 @@ describe('sendEmail', () => {
     });
   });
 
+  it('passes the requested idempotency key to Resend', async () => {
+    send.mockResolvedValue({ data: { id: 'email-id' }, error: null });
+
+    await sendEmail(email, 'decision/example');
+
+    expect(send).toHaveBeenCalledWith(
+      { from: 'Epolia <no-reply@example.com>', ...email },
+      { idempotencyKey: 'decision/example' },
+    );
+  });
+
   it('says when sending is not configured', async () => {
     jest.replaceProperty(config, 'resendApiKey', undefined);
 

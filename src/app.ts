@@ -22,6 +22,8 @@ import { studentEducationsRouter } from '@/modules/students/educations/student-e
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
 import { studentServiceChoicesRouter } from '@/modules/students/service-choices/student-service-choices.routes';
 import { studentSpecialtiesRouter } from '@/modules/students/specialties/student-specialties.routes';
+import { studentSpecialtySuggestionsRouter } from '@/modules/students/specialties/student-specialty-suggestions.routes';
+import { studentSpecialtySuggestionDecisionsRouter } from '@/modules/students/specialties/student-specialty-suggestion-decisions.routes';
 import { userProfilesRouter } from '@/modules/profiles/user-profiles.routes';
 import { usersRouter } from '@/modules/admin-users/users.routes';
 
@@ -78,6 +80,8 @@ app.use('/api', studentEducationsRouter);
 app.use('/api', studentProfilesRouter);
 app.use('/api', studentServiceChoicesRouter);
 app.use('/api', studentSpecialtiesRouter);
+app.use('/api', studentSpecialtySuggestionsRouter);
+app.use('/api', studentSpecialtySuggestionDecisionsRouter);
 app.use('/api', userProfilesRouter);
 app.use('/api', usersRouter);
 

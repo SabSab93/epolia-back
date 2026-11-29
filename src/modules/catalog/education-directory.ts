@@ -109,8 +109,10 @@ const previewSelect = {
   description: true,
 } as const;
 
+export const catalogServiceDomainPrefix = 'catalogue:';
+
 export function catalogServiceDomainId(familyKey: string) {
-  return 'catalogue:' + familyKey;
+  return catalogServiceDomainPrefix + familyKey;
 }
 
 export async function listServiceCandidates() {
