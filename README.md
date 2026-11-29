@@ -6,7 +6,7 @@ Le backend utilise Express, TypeScript, PostgreSQL et Prisma. Swagger documente 
 
 ## Démarrage local
 
-Prérequis : Node.js 20, npm et Docker avec Docker Compose.
+Prérequis : Node.js 22, npm et Docker avec Docker Compose.
 
 ```bash
 cp .env.example .env
@@ -150,11 +150,14 @@ chargent `tsconfig-paths/register` ; le build utilise `tsc-alias`.
 
 ## Commandes
 
+Le build et la vérification des types utilisent le compilateur natif TypeScript 7. Jest, ESLint et `ts-node` utilisent l’API JavaScript de TypeScript 6. Les scripts du projet sélectionnent le compilateur natif par son chemin pour éviter de dépendre du binaire `tsc` résolu par npm.
+
 | Commande                  | Usage                                                 |
 | ------------------------- | ----------------------------------------------------- |
 | `npm run dev`             | Démarrer en développement                             |
 | `npm run build`           | Compiler dans `dist/`                                 |
 | `npm run start`           | Démarrer la version compilée                          |
+| `npm run typecheck`       | Vérifier les types du code et des tests              |
 | `npm run lint`            | Vérifier le code hors fichiers de tests               |
 | `npm run test`            | Exécuter les tests Jest                               |
 | `npm run format`          | Formater les fichiers TypeScript                      |
@@ -165,6 +168,7 @@ chargent `tsconfig-paths/register` ; le build utilise `tsc-alias`.
 Avant une PR :
 
 ```bash
+npm run typecheck
 npm run lint
 npm run test
 npm run build
@@ -178,9 +182,10 @@ Elle exécute un seul job qui vérifie :
 
 1. `npm ci`
 2. `npm run prisma:generate`
-3. `npm run lint`
-4. `npm run test`
-5. `npm run build`
+3. `npm run typecheck`
+4. `npm run lint`
+5. `npm run test`
+6. `npm run build`
 
 La CI ne déploie pas l'application et ne crée aucune ressource externe.
 
