@@ -373,6 +373,41 @@ describeDatabase('Private specialty suggestions', () => {
     ]);
   });
 
+  it('continues through the e-mail queue after the last row of the first page is sent', async () => {
+    const admin = await createAccount(UserRole.ADMIN);
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      id: randomUUID(),
+      studentId: student.id,
+      familyKey: catalogService.domainId.slice('catalogue:'.length),
+      name: 'Proposition en attente ' + index,
+      nameKey: 'proposition en attente ' + index,
+      description: 'Description de test',
+      status: 'REJECTED' as const,
+      rejectionReason: 'Motif de test',
+      reviewedById: admin.id,
+      reviewedAt: new Date(),
+      createdAt: new Date(2026, 0, 1, 0, 0, index),
+    }));
+    await prisma.studentSpecialtySuggestion.createMany({ data: rows });
+    const first = await request(app)
+      .get('/api/admin/student-specialty-suggestions?email=pending')
+      .set('Authorization', 'Bearer ' + admin.token)
+      .expect(200);
+    expect(first.body).toHaveLength(50);
+    const after = first.body[49].id;
+    await prisma.studentSpecialtySuggestion.update({
+      where: { id: after },
+      data: { decisionEmailSentAt: new Date() },
+    });
+    const next = await request(app)
+      .get(
+        '/api/admin/student-specialty-suggestions?email=pending&after=' + after,
+      )
+      .set('Authorization', 'Bearer ' + admin.token)
+      .expect(200);
+    expect(next.body).toEqual([expect.objectContaining({ id: rows[50].id })]);
+  });
+
   it('purges earlier suggestions and leaves none after a concurrent anonymization', async () => {
     const admin = await createAccount(UserRole.ADMIN);
     await submit(student.token).expect(201);

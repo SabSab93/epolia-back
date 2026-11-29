@@ -281,14 +281,36 @@ studentSpecialtySuggestionDecisionsRouter.get(
     ) {
       throw new AppError(400, 'VALIDATION_ERROR', 'email filter is invalid');
     }
+    const { after } = request.query;
+    if (
+      after !== undefined &&
+      (typeof after !== 'string' || !uuidRegex.test(after))
+    ) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'after is invalid');
+    }
+    const boundary = after
+      ? await prisma.studentSpecialtySuggestion.findUnique({
+          where: { id: after },
+          select: { id: true, createdAt: true },
+        })
+      : undefined;
+    if (after && !boundary) throw suggestionNotFound();
+
     const pending = await prisma.studentSpecialtySuggestion.findMany({
-      where:
-        request.query.email === 'pending'
+      where: {
+        ...(request.query.email === 'pending'
           ? {
               status: { not: SpecialtySuggestionStatus.PENDING },
               decisionEmailSentAt: null,
             }
-          : { status: SpecialtySuggestionStatus.PENDING },
+          : { status: SpecialtySuggestionStatus.PENDING }),
+        ...(boundary && {
+          OR: [
+            { createdAt: { gt: boundary.createdAt } },
+            { createdAt: boundary.createdAt, id: { gt: boundary.id } },
+          ],
+        }),
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 50,
       select: queuedSuggestionSelect,

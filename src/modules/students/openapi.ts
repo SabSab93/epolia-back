@@ -10,6 +10,12 @@ export const studentsPaths = {
       parameters: [
         {
           in: 'query',
+          name: 'after',
+          description: 'Last suggestion id from the previous page',
+          schema: { type: 'string', format: 'uuid' },
+        },
+        {
+          in: 'query',
           name: 'email',
           schema: { type: 'string', enum: ['pending'] },
         },
@@ -19,9 +25,10 @@ export const studentsPaths = {
           description:
             'Up to 50 suggestions with their author, catalog domain and decision details',
         },
-        400: { description: 'Invalid e-mail filter' },
+        400: { description: 'Invalid e-mail filter or cursor' },
         401: { description: 'Authentication required' },
         403: { description: 'Administrator role required' },
+        404: { description: 'Cursor suggestion no longer exists' },
       },
     },
   },
