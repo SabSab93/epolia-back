@@ -85,6 +85,11 @@ enum VerificationStatus {
   REJECTED
 }
 
+enum StudentDocumentScanStatus {
+  CLEAN
+  DETECTED
+}
+
 enum Dac7ReportStatus {
   DRAFT
   GENERATED
@@ -673,6 +678,7 @@ model StudentVerification {
   renewalEmailSentAt       DateTime?          @map("renewal_email_sent_at") @db.Timestamptz(6)
   catalogOfferId           String?            @map("catalog_offer_id") @db.VarChar(255)
   status                   VerificationStatus @default(PENDING)
+  scanStatus               StudentDocumentScanStatus? @map("scan_status")
   adminComment             String?            @map("admin_comment")
   rejectionReason          String?            @map("rejection_reason")
   reviewedByUserId         String?            @map("reviewed_by_user_id") @db.Uuid

@@ -17,5 +17,14 @@ services:
       timeout: 5s
       retries: 5
 
+  clamav:
+    image: clamav/clamav:1.4.7-debian13-slim
+    profiles: ["antivirus"]
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - epolia_clamav_data:/var/lib/clamav
+
 volumes:
   epolia_postgres_data:
+  epolia_clamav_data:

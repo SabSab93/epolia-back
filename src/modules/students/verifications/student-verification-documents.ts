@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import { unpublishStudentProfile } from '@/modules/students/eligibility';
+import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import {
   deleteStudentDocument,
   isStudentVerificationObjectKey,
@@ -25,9 +26,12 @@ import { prisma } from '@/prisma/client';
 const abandonedUploadMs = 15 * 60 * 1000;
 const cleanupRetryMs = 5 * 60 * 1000;
 const cleanupNoLongerDue = new Error('Document cleanup is no longer due');
+export const detectedDocumentReason =
+  'Le contrôle de sécurité a refusé ce fichier. Vous pouvez déposer un autre justificatif.';
 export const studentVerificationSelect = {
   ...studentVerificationValiditySelect,
   id: true,
+  scanStatus: true,
   rejectionReason: true,
   educationId: true,
   reviewedAt: true,
@@ -105,14 +109,30 @@ export async function submitStudentVerification(
   await findEducation(prisma, studentId, educationId);
   await assertCanSubmit(prisma, studentId, validity.validUntil, new Date());
 
-  const storageKey = 'proofs/' + randomUUID() + '.' + document.extension;
+  const scanStatus = await scanStudentDocument(document.body);
+  if (scanStatus === 'UNAVAILABLE') {
+    throw new AppError(
+      503,
+      'STUDENT_DOCUMENT_SCAN_UNAVAILABLE',
+      'Le contrôle de sécurité est momentanément indisponible. Réessayez plus tard.',
+    );
+  }
+
+  const storageKey =
+    scanStatus === 'CLEAN'
+      ? `proofs/${randomUUID()}.${document.extension}`
+      : null;
   const provisionalDeadline = new Date(Date.now() + abandonedUploadMs);
-  await prisma.studentVerificationObjectCleanup.create({
-    data: { storageKey, deleteAfter: provisionalDeadline },
-  });
+  if (storageKey) {
+    await prisma.studentVerificationObjectCleanup.create({
+      data: { storageKey, deleteAfter: provisionalDeadline },
+    });
+  }
 
   try {
-    await uploadStudentDocument(storageKey, document.type, document.body);
+    if (storageKey) {
+      await uploadStudentDocument(storageKey, document.type, document.body);
+    }
     return await prisma.$transaction(async (tx) => {
       // The account row serializes submissions and account anonymization.
       const account = await tx.user.updateMany({
@@ -135,23 +155,28 @@ export async function submitStudentVerification(
       );
       const education = await findEducation(tx, studentId, educationId);
 
-      const reservation = await tx.studentVerificationObjectCleanup.updateMany({
-        where: {
-          storageKey,
-          deleteAfter: { equals: provisionalDeadline, gt: now },
-        },
-        data: {
-          deleteAfter: new Date(now.getTime() + studentDocumentReviewWindowMs),
-        },
-      });
-      if (!reservation.count) {
-        throw new AppError(
-          503,
-          'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
-          'Document upload expired',
-        );
+      if (storageKey) {
+        const reservation =
+          await tx.studentVerificationObjectCleanup.updateMany({
+            where: {
+              storageKey,
+              deleteAfter: { equals: provisionalDeadline, gt: now },
+            },
+            data: {
+              deleteAfter: new Date(
+                now.getTime() + studentDocumentReviewWindowMs,
+              ),
+            },
+          });
+        if (!reservation.count) {
+          throw new AppError(
+            503,
+            'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+            'Document upload expired',
+          );
+        }
+        if (!keepVisibility) await unpublishStudentProfile(tx, studentId);
       }
-      if (!keepVisibility) await unpublishStudentProfile(tx, studentId);
       return tx.studentVerification.create({
         data: {
           studentId,
@@ -159,11 +184,20 @@ export async function submitStudentVerification(
           ...validity,
           catalogOfferId: education.catalogOfferId,
           schoolDocumentStorageKey: storageKey,
+          scanStatus,
+          ...(scanStatus === 'DETECTED'
+            ? {
+                status: VerificationStatus.REJECTED,
+                rejectionReason: detectedDocumentReason,
+                reviewedAt: now,
+              }
+            : {}),
         },
         select: studentVerificationSelect,
       });
     });
   } catch (error) {
+    if (!storageKey) throw error;
     // If the connection failed after commit, the deadline already changed and
     // the linked document must stay available for review.
     try {

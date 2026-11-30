@@ -69,6 +69,7 @@ export const studentVerificationSchemas = {
     required: [
       'id',
       'status',
+      'scanStatus',
       'rejectionReason',
       'educationId',
       'validFrom',
@@ -81,6 +82,13 @@ export const studentVerificationSchemas = {
     properties: {
       id: uuidSchema,
       status: statusSchema,
+      scanStatus: {
+        type: 'string',
+        nullable: true,
+        enum: ['CLEAN', 'DETECTED', null],
+        description:
+          'Antivirus result. A detected file is refused before storage. Null means that no scan was recorded.',
+      },
       rejectionReason: { ...rejectionReason, nullable: true },
       educationId: { ...uuidSchema, nullable: true },
       validFrom: optionalDate,
@@ -113,7 +121,7 @@ export const studentVerificationPaths = {
     post: {
       summary: 'Upload a school document and submit a verification request',
       description:
-        'Send the file bytes directly. The server stores the file privately and creates the request in one operation from the student perspective. The maximum file size is 10,000,000 bytes.',
+        'Send the file bytes directly. The server scans them before storing a clean file in the private bucket. A detected file creates a rejected request without storing the file. An unavailable antivirus prevents submission. The maximum file size is 10,000,000 bytes.',
       tags,
       security,
       parameters: [
@@ -146,7 +154,8 @@ export const studentVerificationPaths = {
       },
       responses: {
         201: {
-          description: 'Pending request created',
+          description:
+            'Pending request created after a favorable antivirus scan',
           content: { 'application/json': { schema: ownVerification } },
         },
         400: {
@@ -162,8 +171,15 @@ export const studentVerificationPaths = {
         415: {
           description: 'Unsupported media type or invalid file signature',
         },
+        422: {
+          description:
+            'STUDENT_DOCUMENT_DETECTED. Refusal recorded without storing the file.',
+        },
         429: { description: 'Upload rate limit reached' },
-        503: { description: 'Private storage unavailable' },
+        503: {
+          description:
+            'STUDENT_DOCUMENT_SCAN_UNAVAILABLE or STUDENT_DOCUMENT_STORAGE_UNAVAILABLE. No request created.',
+        },
       },
     },
   },
@@ -335,7 +351,7 @@ export const studentVerificationPaths = {
         404: { description: 'Verification request not found' },
         409: {
           description:
-            'The review was completed, its window expired, or approval requires valid dates',
+            'The review was completed, its window expired, or approval requires valid dates and a favorable antivirus result',
         },
       },
     },
@@ -344,7 +360,7 @@ export const studentVerificationPaths = {
     get: {
       summary: 'Download a pending school document (ADMIN)',
       description:
-        'The API downloads the private object on behalf of the authenticated administrator.',
+        'The API retrieves the private object only after a favorable antivirus result.',
       tags,
       security,
       parameters: [verificationId],

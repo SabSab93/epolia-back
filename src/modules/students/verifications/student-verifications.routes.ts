@@ -11,6 +11,7 @@ import {
 import {
   AccountStatus,
   Prisma,
+  StudentDocumentScanStatus,
   UserRole,
   VerificationStatus,
 } from '@prisma/client';
@@ -22,6 +23,7 @@ import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
 import { requireStudent } from '@/modules/students/require-student';
 import {
+  detectedDocumentReason,
   scheduleStudentDocumentDeletion,
   studentVerificationSelect,
   submitStudentVerification,
@@ -88,6 +90,7 @@ function downloadableVerification(id: string) {
     id,
     ...activeStudentVerification,
     status: VerificationStatus.PENDING,
+    scanStatus: StudentDocumentScanStatus.CLEAN,
     OR: [
       { validFrom: null },
       {
@@ -187,10 +190,15 @@ studentVerificationsRouter.post(
       { validFrom, validUntil },
       { ...document, type },
     );
-    response
-      .set('Cache-Control', 'private, no-store')
-      .status(201)
-      .json(serializeCertificateDates(verification));
+    response.set('Cache-Control', 'private, no-store');
+    if (verification.scanStatus === StudentDocumentScanStatus.DETECTED) {
+      throw new AppError(
+        422,
+        'STUDENT_DOCUMENT_DETECTED',
+        detectedDocumentReason,
+      );
+    }
+    response.status(201).json(serializeCertificateDates(verification));
   },
 );
 
@@ -451,6 +459,7 @@ studentVerificationsRouter.patch(
           validFrom: true,
           validUntil: true,
           status: true,
+          scanStatus: true,
           createdAt: true,
         },
       });
@@ -476,10 +485,23 @@ studentVerificationsRouter.patch(
               correctedEnd,
             )
           : undefined;
+      const approval = review.status === VerificationStatus.APPROVED;
+      if (
+        approval &&
+        original.status === VerificationStatus.PENDING &&
+        original.scanStatus !== StudentDocumentScanStatus.CLEAN
+      ) {
+        throw new AppError(
+          409,
+          'STUDENT_DOCUMENT_SCAN_NOT_CLEAN',
+          'A favorable antivirus result is required before approval',
+        );
+      }
       const [updated] = await tx.studentVerification.updateManyAndReturn({
         where: {
           ...where,
           status: VerificationStatus.PENDING,
+          ...(approval ? { scanStatus: StudentDocumentScanStatus.CLEAN } : {}),
           schoolDocumentStorageKey: { not: null },
         },
         data: { ...review, ...dates, reviewedByUserId: admin.id, reviewedAt },
