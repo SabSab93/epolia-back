@@ -8,6 +8,7 @@ import {
 import { AppError } from '@/errors/app-error';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
 import { assertAdult } from '@/modules/auth/age';
+import { deleteAnonymizedStudentVerifications } from '@/modules/students/verifications/student-verification-documents';
 import { prisma } from '@/prisma/client';
 
 export const userSelect = {
@@ -241,7 +242,7 @@ export async function anonymizeUser(adminId: string, userId: string) {
     await tx.studentHobby.deleteMany({ where: { studentId: userId } });
     await tx.studentPortfolioItem.deleteMany({ where: { studentId: userId } });
     await tx.studentAvailability.deleteMany({ where: { studentId: userId } });
-    await tx.studentVerification.deleteMany({ where: { studentId: userId } });
+    await deleteAnonymizedStudentVerifications(tx, userId, anonymizedAt);
     // The student profile row stays: missions and DAC7 lines point to it.
     // Kept on purpose: consents (proof of acceptance) and, pending a decision
     // on legal retention for DAC7, the tax profile.

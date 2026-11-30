@@ -2,6 +2,10 @@ import { authPaths } from '@/modules/auth/openapi';
 import { profilesPaths } from '@/modules/profiles/openapi';
 import { catalogPaths } from '@/modules/catalog/openapi';
 import { studentsPaths } from '@/modules/students/openapi';
+import {
+  studentVerificationPaths,
+  studentVerificationSchemas,
+} from '@/modules/students/verifications/openapi';
 import { adminUsersPaths } from '@/modules/admin-users/openapi';
 
 export const swaggerDocument = {
@@ -24,6 +28,7 @@ export const swaggerDocument = {
     ...profilesPaths,
     ...catalogPaths,
     ...studentsPaths,
+    ...studentVerificationPaths,
     ...adminUsersPaths,
   },
   components: {
@@ -54,6 +59,7 @@ export const swaggerDocument = {
       },
     },
     schemas: {
+      ...studentVerificationSchemas,
       EducationCampus: {
         type: 'object',
         required: ['id', 'label', 'city', 'address'],

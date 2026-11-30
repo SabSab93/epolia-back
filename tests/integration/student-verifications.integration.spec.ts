@@ -1,0 +1,562 @@
+import { randomUUID } from 'node:crypto';
+import { AccountStatus, UserRole, VerificationStatus } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import app from '@/app';
+import { config } from '@/config/env';
+import { purgeDueStudentDocuments } from '@/modules/students/verifications/student-verification-documents';
+import { maxStudentDocumentSize } from '@/modules/students/verifications/student-verification-storage';
+import {
+  certificateRenewalDates,
+  dateOnly,
+  parisDate,
+} from '@/modules/students/verifications/student-verification-validity';
+import { prisma } from '@/prisma/client';
+
+jest.mock('@/prisma/client', () =>
+  jest.requireActual('@root/tests/integration/test-database'),
+);
+
+const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
+  ? describe
+  : describe.skip;
+
+const ownPath = '/api/student-verifications/me';
+const adminPath = '/api/admin/student-verifications';
+const submitPath = '/api/student-verifications';
+const document = Buffer.from('%PDF-1.7\nTest fixture.\n%%EOF');
+const today = parisDate(new Date());
+const defaultDates = {
+  validFrom: dateOnly(today),
+  validUntil: dateOnly(
+    new Date(
+      Date.UTC(
+        today.getUTCFullYear() + 1,
+        today.getUTCMonth(),
+        today.getUTCDate(),
+      ),
+    ),
+  ),
+};
+
+describeDatabase('Student verification decisions', () => {
+  const accounts: string[] = [];
+  const objects = new Map<string, Buffer>();
+
+  async function createAccount(role: UserRole, withProfile = true) {
+    const id = randomUUID();
+    await prisma.user.create({
+      data: {
+        id,
+        birthDate: role === UserRole.ADMIN ? null : new Date('2000-01-01'),
+        roles: { create: { role } },
+        ...(role === UserRole.STUDENT && withProfile
+          ? { studentProfile: { create: {} } }
+          : {}),
+      },
+    });
+    accounts.push(id);
+    return {
+      id,
+      authorization:
+        'Bearer ' + jwt.sign({ sub: id, roles: [role] }, config.jwtSecret),
+    };
+  }
+
+  function createVerification(
+    studentId: string,
+    status: VerificationStatus = VerificationStatus.PENDING,
+    createdAt = new Date(),
+  ) {
+    return prisma.studentVerification.create({
+      data: {
+        studentId,
+        status,
+        createdAt,
+        validFrom: new Date(defaultDates.validFrom),
+        validUntil: new Date(defaultDates.validUntil),
+        schoolDocumentStorageKey: 'fixture/private-object',
+        adminComment: 'fixture/private-note',
+      },
+    });
+  }
+
+  function review(authorization: string, id: string, body: object) {
+    return request(app)
+      .patch(adminPath + '/' + id + '/review')
+      .set('Authorization', authorization)
+      .send(body);
+  }
+
+  function upload(
+    authorization: string,
+    educationId: string,
+    bytes = document,
+  ) {
+    return request(app)
+      .post(submitPath)
+      .query({ educationId, ...defaultDates })
+      .set('Authorization', authorization)
+      .set('Content-Type', 'application/pdf')
+      .send(bytes);
+  }
+
+  beforeEach(() => {
+    jest.replaceProperty(
+      config,
+      'supabaseStorageUrl',
+      'https://storage.example.test',
+    );
+    jest.replaceProperty(
+      config,
+      'supabaseStorageSecret',
+      'sb_secret_integration_test',
+    );
+    jest.replaceProperty(
+      config,
+      'studentVerificationBucket',
+      'student-documents-test',
+    );
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/storage/v1/bucket/student-documents-test') {
+        return Response.json({ public: false });
+      }
+      if (options?.method === 'DELETE') {
+        const { prefixes } = JSON.parse(String(options.body)) as {
+          prefixes: string[];
+        };
+        for (const key of prefixes) objects.delete(key);
+        return Response.json([]);
+      }
+      const key = path.slice(path.indexOf('/proofs/') + 1);
+      if (options?.method === 'POST') {
+        const body = options.body as Uint8Array;
+        objects.set(key, Buffer.from(body));
+        return Response.json({});
+      }
+      const file = objects.get(key);
+      return file
+        ? new Response(new Uint8Array(file))
+        : new Response(null, { status: 404 });
+    });
+  });
+
+  afterEach(async () => {
+    const userIds = accounts.splice(0);
+    await prisma.studentVerificationObjectCleanup.deleteMany({
+      where: { storageKey: { in: [...objects.keys()] } },
+    });
+    await prisma.adminAuditLog.deleteMany({
+      where: { adminUserId: { in: userIds } },
+    });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    objects.clear();
+    jest.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  it('shows only the authenticated student their most recent status and history', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const other = await createAccount(UserRole.STUDENT);
+    const customer = await createAccount(UserRole.CUSTOMER);
+    const noProfile = await createAccount(UserRole.STUDENT, false);
+    await createVerification(other.id);
+    const older = await createVerification(
+      student.id,
+      VerificationStatus.REJECTED,
+      new Date('2026-01-01'),
+    );
+    const latest = await createVerification(student.id);
+
+    await request(app).get(ownPath).expect(401);
+    await request(app)
+      .get(ownPath)
+      .set('Authorization', customer.authorization)
+      .expect(403);
+    await request(app)
+      .get(ownPath)
+      .set('Authorization', noProfile.authorization)
+      .expect(404);
+    const result = await request(app)
+      .get(ownPath)
+      .query({ studentId: other.id })
+      .set('Authorization', student.authorization)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    expect(result.body.currentStatus).toBe('PENDING');
+    expect(result.body.history.map(({ id }: { id: string }) => id)).toEqual([
+      latest.id,
+      older.id,
+    ]);
+    expect(result.body.history[1]).toMatchObject({ rejectionReason: null });
+    expect(result.text).not.toContain('fixture/private');
+    expect(result.body.history[0]).not.toHaveProperty('reviewedByUserId');
+  });
+
+  it('limits the review queue and details to active administrators', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const activeAdmin = await createAccount(UserRole.ADMIN);
+    const pending = await createVerification(student.id);
+    const rejected = await createVerification(
+      student.id,
+      VerificationStatus.REJECTED,
+    );
+    const detailPath = adminPath + '/' + pending.id;
+    await request(app).get(adminPath).expect(401);
+    await request(app)
+      .get(adminPath)
+      .set('Authorization', student.authorization)
+      .expect(403);
+    await request(app)
+      .get(detailPath)
+      .set('Authorization', student.authorization)
+      .expect(403);
+    await review(student.authorization, pending.id, {
+      status: 'APPROVED',
+    }).expect(403);
+
+    const queue = await request(app)
+      .get(adminPath)
+      .set('Authorization', activeAdmin.authorization)
+      .expect(200);
+    expect(queue.body.items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: pending.id })]),
+    );
+    expect(queue.body.items.map(({ id }: { id: string }) => id)).not.toContain(
+      rejected.id,
+    );
+    const detail = await request(app)
+      .get(detailPath)
+      .set('Authorization', activeAdmin.authorization)
+      .expect(200);
+    expect(detail.body).toMatchObject({
+      id: pending.id,
+      studentId: student.id,
+    });
+    expect(detail.text).not.toContain('fixture/private');
+    await prisma.user.update({
+      where: { id: activeAdmin.id },
+      data: { status: AccountStatus.SUSPENDED },
+    });
+    await request(app)
+      .get(detailPath)
+      .set('Authorization', activeAdmin.authorization)
+      .expect(403);
+  });
+
+  it('requires dates to approve a historical submission', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const legacy = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        schoolDocumentStorageKey: 'fixture/private-object',
+      },
+    });
+    const response = await review(admin.authorization, legacy.id, {
+      status: 'APPROVED',
+    }).expect(409);
+    expect(response.body.code).toBe('STUDENT_VERIFICATION_DATES_REQUIRED');
+    await review(admin.authorization, legacy.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Merci de redéposer un justificatif daté.',
+    }).expect(200);
+  });
+
+  it('keeps a failed object deletion for retry and continues purging other documents', async () => {
+    const failingKey = 'proofs/' + randomUUID() + '.pdf';
+    const otherKey = 'proofs/' + randomUUID() + '.pdf';
+    const due = new Date(Date.now() - 1000);
+    await prisma.studentVerificationObjectCleanup.createMany({
+      data: [
+        { storageKey: failingKey, deleteAfter: due },
+        { storageKey: otherKey, deleteAfter: due },
+      ],
+    });
+    objects.set(failingKey, document);
+    objects.set(otherKey, document);
+    const storageMock = jest.mocked(globalThis.fetch);
+    const defaultFetch = storageMock.getMockImplementation()!;
+    storageMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE' && String(init.body).includes(failingKey)) {
+        return new Response(null, { status: 503 });
+      }
+      return defaultFetch(input, init);
+    });
+
+    await purgeDueStudentDocuments();
+    const retry = await prisma.studentVerificationObjectCleanup.findUnique({
+      where: { storageKey: failingKey },
+    });
+    expect(retry?.deleteAfter.getTime()).toBeGreaterThan(Date.now());
+    expect(objects.has(otherKey)).toBe(false);
+    expect(objects.has(failingKey)).toBe(true);
+  });
+
+  it('requires a refusal reason and keeps it separate from internal notes', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const pending = await createVerification(student.id);
+    await review(admin.authorization, pending.id, { status: 'PENDING' }).expect(
+      400,
+    );
+    await review(admin.authorization, pending.id, {
+      status: 'REJECTED',
+      rejectionReason: ' ',
+    }).expect(400);
+    await review(admin.authorization, pending.id, {
+      status: 'REJECTED',
+      rejectionReason: 'x'.repeat(501),
+    }).expect(400);
+    const result = await review(admin.authorization, pending.id, {
+      status: 'REJECTED',
+      rejectionReason: '  Le document est illisible.  ',
+    }).expect(200);
+    expect(result.body).toMatchObject({
+      status: 'REJECTED',
+      rejectionReason: 'Le document est illisible.',
+      reviewedByUserId: admin.id,
+      reviewedAt: expect.any(String),
+    });
+    await review(admin.authorization, pending.id, {
+      status: 'APPROVED',
+    }).expect(409);
+
+    const history = await request(app)
+      .get(ownPath)
+      .set('Authorization', student.authorization)
+      .expect(200);
+    expect(history.body).toMatchObject({
+      currentStatus: 'REJECTED',
+      history: [
+        { id: pending.id, rejectionReason: 'Le document est illisible.' },
+      ],
+    });
+    expect(history.text).not.toContain('fixture/private');
+  });
+
+  it('records exactly one concurrent decision and keeps the approved profile in draft', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const firstAdmin = await createAccount(UserRole.ADMIN);
+    const secondAdmin = await createAccount(UserRole.ADMIN);
+    const pending = await createVerification(student.id);
+    const results = await Promise.all(
+      [firstAdmin, secondAdmin].map(({ authorization }) =>
+        review(authorization, pending.id, { status: 'APPROVED' }),
+      ),
+    );
+    expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const accepted = results.find(({ status }) => status === 200);
+    expect(accepted?.body).toMatchObject({ status: 'APPROVED' });
+    const saved = await prisma.studentVerification.findUniqueOrThrow({
+      where: { id: pending.id },
+    });
+    expect(saved.reviewedByUserId).toBe(accepted?.body.reviewedByUserId);
+    expect(saved.reviewedAt?.toISOString()).toBe(accepted?.body.reviewedAt);
+    await request(app)
+      .get('/api/student-profiles/me')
+      .set('Authorization', student.authorization)
+      .expect(200)
+      .expect(({ body }) => expect(body.status).toBe('DRAFT'));
+    await request(app)
+      .get('/api/users/' + student.id + '/student-profile')
+      .expect(404);
+  });
+
+  it('stores the file privately, preserves refusal history and accepts a replacement', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const other = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    await upload(other.authorization, education.id).expect(404);
+    const submitted = await upload(student.authorization, education.id).expect(
+      201,
+    );
+    expect(submitted.body).toMatchObject({
+      educationId: education.id,
+      ...defaultDates,
+      status: 'PENDING',
+    });
+    expect(submitted.body).not.toHaveProperty('schoolDocumentStorageKey');
+    expect(objects.size).toBe(1);
+
+    const documentPath = adminPath + '/' + submitted.body.id + '/document';
+    await request(app)
+      .get(documentPath)
+      .set('Authorization', student.authorization)
+      .expect(403);
+    const attachment = await request(app)
+      .get(documentPath)
+      .set('Authorization', admin.authorization)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    expect(attachment.body).toEqual(document);
+    await review(admin.authorization, submitted.body.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Justificatif illisible',
+    }).expect(200);
+    await request(app)
+      .get(documentPath)
+      .set('Authorization', admin.authorization)
+      .expect(404);
+    await purgeDueStudentDocuments();
+    expect(objects.size).toBe(0);
+
+    const replacement = await upload(
+      student.authorization,
+      education.id,
+    ).expect(201);
+    const history = await request(app)
+      .get(ownPath)
+      .set('Authorization', student.authorization)
+      .expect(200);
+    expect(history.body.history).toMatchObject([
+      { id: replacement.body.id, status: 'PENDING' },
+      {
+        id: submitted.body.id,
+        status: 'REJECTED',
+        rejectionReason: 'Justificatif illisible',
+      },
+    ]);
+  });
+
+  it('rejects empty, oversized and incompatible documents before storing an object', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    await upload(student.authorization, education.id, Buffer.alloc(0)).expect(
+      400,
+    );
+    await upload(
+      student.authorization,
+      education.id,
+      Buffer.from('Invalid file'),
+    ).expect(415);
+    await upload(
+      student.authorization,
+      education.id,
+      Buffer.alloc(maxStudentDocumentSize + 1),
+    ).expect(413);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps one pending request and cleans up the second upload under concurrency', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    const responses = await Promise.all([
+      upload(student.authorization, education.id),
+      upload(student.authorization, education.id),
+    ]);
+    expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    expect(objects.size).toBe(1);
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id, status: 'PENDING' },
+      }),
+    ).toBe(1);
+  });
+
+  it('lets the administrator correct the end date and schedules renewal from that date', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    const pending = await upload(student.authorization, education.id).expect(
+      201,
+    );
+    const reviewPath = pending.body.id as string;
+    const correctedEnd = dateOnly(new Date(today.getTime() + 7 * 86_400_000));
+    await review(admin.authorization, reviewPath, {
+      status: 'APPROVED',
+      validUntil: '2000-01-01',
+    }).expect(400);
+    const decision = await review(admin.authorization, reviewPath, {
+      status: 'APPROVED',
+      validUntil: correctedEnd,
+    }).expect(200);
+    expect(decision.body).toMatchObject({
+      validUntil: correctedEnd,
+      status: 'APPROVED',
+    });
+    await request(app)
+      .get(adminPath + '/renewals')
+      .set('Authorization', student.authorization)
+      .expect(403);
+    const queue = await request(app)
+      .get(adminPath + '/renewals')
+      .set('Authorization', admin.authorization)
+      .expect(200);
+    expect(queue.body.items).toContainEqual(
+      expect.objectContaining({
+        id: reviewPath,
+        coverage: expect.objectContaining({
+          validityStatus: 'EXPIRING_SOON',
+          validUntil: correctedEnd,
+        }),
+      }),
+    );
+  });
+
+  it('hides an overdue profile, keeps timely renewals visible while pending and accepts late renewals in draft', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const domain = await prisma.domain.create({
+      data: { label: randomUUID() },
+    });
+    const profilePath = '/api/users/' + student.id + '/student-profile';
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    const validUntil = new Date(today.getTime() - 37 * 86_400_000);
+    const dates = certificateRenewalDates(validUntil);
+    try {
+      await prisma.studentProfile.update({
+        where: { userId: student.id },
+        data: { status: 'VISIBLE', domainId: domain.id },
+      });
+      await prisma.studentVerification.create({
+        data: {
+          studentId: student.id,
+          status: 'APPROVED',
+          validFrom: new Date(today.getTime() - 180 * 86_400_000),
+          validUntil,
+          createdAt: new Date(today.getTime() - 180 * 86_400_000),
+          ...dates,
+        },
+      });
+      await request(app).get(profilePath).expect(404);
+      const timely = await createVerification(
+        student.id,
+        VerificationStatus.PENDING,
+        dates.renewalDeadline,
+      );
+      await request(app).get(profilePath).expect(200);
+      await prisma.studentVerification.update({
+        where: { id: timely.id },
+        data: { status: 'REJECTED' },
+      });
+      await request(app).get(profilePath).expect(404);
+      await upload(student.authorization, education.id).expect(201);
+      expect(
+        await prisma.studentProfile.findUnique({
+          where: { userId: student.id },
+        }),
+      ).toMatchObject({ status: 'DRAFT' });
+    } finally {
+      await prisma.studentProfile.update({
+        where: { userId: student.id },
+        data: { domainId: null },
+      });
+      await prisma.domain.delete({ where: { id: domain.id } });
+    }
+  });
+});

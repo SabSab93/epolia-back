@@ -134,6 +134,11 @@ describe('Student profile routes', () => {
     prismaMock.user.findUnique.mockResolvedValue(userMock);
     prismaMock.studentVerification.findFirst.mockResolvedValue({
       status: VerificationStatus.APPROVED,
+      validFrom: new Date('2000-01-01'),
+      validUntil: new Date('2099-01-01'),
+      reminderOn: new Date('2098-12-01'),
+      renewalDeadline: new Date('2099-02-01'),
+      replacedOn: null,
     });
     prismaMock.studentSpecialty.count.mockResolvedValue(0);
     prismaMock.$transaction.mockImplementation(async (callback) =>
@@ -636,6 +641,7 @@ describe('Student profile routes', () => {
       `/api/users/${userMock.id}/student-profile`,
     );
     expect(response.status).toBe(404);
+    expect(prismaMock.studentSpecialty.count).toHaveBeenCalled();
   });
   it.each([null, new Date('2020-01-01')])(
     'hides public student profiles without an adult owner: %p',

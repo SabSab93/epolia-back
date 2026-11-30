@@ -7,7 +7,9 @@ type AdminAction =
   | 'STATUS_CHANGED'
   | 'DELETION_REQUESTED'
   | 'USER_ANONYMIZED'
-  | 'USER_VIEWED';
+  | 'USER_VIEWED'
+  | 'STUDENT_DOCUMENT_END_DATE_CORRECTED'
+  | 'STUDENT_DOCUMENT_DOWNLOADED';
 
 // One line per admin action. A change is logged in the same transaction as
 // the change itself. A read is logged before the data is sent, with how the

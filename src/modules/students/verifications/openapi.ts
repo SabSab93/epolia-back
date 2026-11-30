@@ -1,0 +1,363 @@
+import { maxLength } from '@/validation/input-limits';
+
+const statuses = ['PENDING', 'APPROVED', 'REJECTED'];
+const statusSchema = { type: 'string', enum: statuses };
+const uuidSchema = { type: 'string', format: 'uuid' };
+const dateSchema = { type: 'string', format: 'date-time' };
+const civilDate = { type: 'string', format: 'date' };
+const optionalDate = { ...civilDate, nullable: true };
+const currentStatusSchema = {
+  ...statusSchema,
+  enum: [...statuses, null],
+  nullable: true,
+};
+const coverageSchema = {
+  $ref: '#/components/schemas/StudentCertificateCoverage',
+};
+const rejectionReason = {
+  type: 'string',
+  minLength: 1,
+  maxLength: maxLength.studentVerificationRejectionReason,
+};
+const ownVerification = { $ref: '#/components/schemas/StudentVerification' };
+const adminVerification = {
+  $ref: '#/components/schemas/AdminStudentVerification',
+};
+const security = [{ bearerAuth: [] }];
+const tags = ['StudentVerification'];
+const verificationId = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  schema: uuidSchema,
+};
+const binaryDocument = { schema: { type: 'string', format: 'binary' } };
+const authenticationErrors = {
+  401: { description: 'Authentication required' },
+  403: { description: 'Required role or active account missing' },
+};
+
+export const studentVerificationSchemas = {
+  StudentCertificateCoverage: {
+    type: 'object',
+    properties: {
+      validityStatus: {
+        type: 'string',
+        nullable: true,
+        enum: [
+          'NOT_YET_VALID',
+          'VALID',
+          'EXPIRING_SOON',
+          'GRACE_PERIOD',
+          'EXPIRED',
+          null,
+        ],
+      },
+      validFrom: optionalDate,
+      validUntil: optionalDate,
+      reminderOn: optionalDate,
+      renewalDeadline: optionalDate,
+      allowsPublicProfile: {
+        type: 'boolean',
+        description:
+          'Certificate requirement only. The profile must also be published and meet publication rules.',
+      },
+    },
+  },
+  StudentVerification: {
+    type: 'object',
+    required: [
+      'id',
+      'status',
+      'rejectionReason',
+      'educationId',
+      'validFrom',
+      'validUntil',
+      'reminderOn',
+      'renewalDeadline',
+      'createdAt',
+      'reviewedAt',
+    ],
+    properties: {
+      id: uuidSchema,
+      status: statusSchema,
+      rejectionReason: { ...rejectionReason, nullable: true },
+      educationId: { ...uuidSchema, nullable: true },
+      validFrom: optionalDate,
+      validUntil: optionalDate,
+      reminderOn: optionalDate,
+      renewalDeadline: optionalDate,
+      replacedOn: optionalDate,
+      createdAt: dateSchema,
+      reviewedAt: { ...dateSchema, nullable: true },
+    },
+  },
+  AdminStudentVerification: {
+    allOf: [
+      ownVerification,
+      {
+        type: 'object',
+        required: ['studentId', 'reviewedByUserId', 'catalogOfferId'],
+        properties: {
+          studentId: uuidSchema,
+          reviewedByUserId: { ...uuidSchema, nullable: true },
+          catalogOfferId: { type: 'string', nullable: true },
+        },
+      },
+    ],
+  },
+};
+
+export const studentVerificationPaths = {
+  '/api/student-verifications': {
+    post: {
+      summary: 'Upload a school document and submit a verification request',
+      description:
+        'Send the file bytes directly. The server stores the file privately and creates the request in one operation from the student perspective. The maximum file size is 10,000,000 bytes.',
+      tags,
+      security,
+      parameters: [
+        {
+          name: 'educationId',
+          in: 'query',
+          required: true,
+          schema: uuidSchema,
+        },
+        {
+          name: 'validFrom',
+          in: 'query',
+          required: true,
+          schema: { ...civilDate, example: '2026-09-01' },
+        },
+        {
+          name: 'validUntil',
+          in: 'query',
+          required: true,
+          schema: { ...civilDate, example: '2027-08-31' },
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          'application/pdf': binaryDocument,
+          'image/jpeg': binaryDocument,
+          'image/png': binaryDocument,
+        },
+      },
+      responses: {
+        201: {
+          description: 'Pending request created',
+          content: { 'application/json': { schema: ownVerification } },
+        },
+        400: {
+          description: 'Document or education information missing or invalid',
+        },
+        ...authenticationErrors,
+        404: { description: 'Education not found in the student profile' },
+        409: {
+          description:
+            'A request is pending, renewal is too early or the new certificate does not extend the end date',
+        },
+        413: { description: 'Document is larger than 10 MB' },
+        415: {
+          description: 'Unsupported media type or invalid file signature',
+        },
+        429: { description: 'Upload rate limit reached' },
+        503: { description: 'Private storage unavailable' },
+      },
+    },
+  },
+  '/api/student-verifications/me': {
+    get: {
+      summary: 'Read your student verification history',
+      tags,
+      security,
+      responses: {
+        200: {
+          description: 'Verification history, newest first',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['currentStatus', 'coverage', 'history'],
+                properties: {
+                  currentStatus: currentStatusSchema,
+                  coverage: coverageSchema,
+                  history: { type: 'array', items: ownVerification },
+                },
+              },
+            },
+          },
+        },
+        ...authenticationErrors,
+        404: { description: 'Student profile not found' },
+      },
+    },
+  },
+  '/api/admin/student-verifications/renewals': {
+    get: {
+      summary: 'List student certificates due for renewal (ADMIN)',
+      tags,
+      security,
+      parameters: [{ name: 'after', in: 'query', schema: uuidSchema }],
+      responses: {
+        200: {
+          description:
+            'Renewals ordered by deadline, including certificates whose grace period ended',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  items: {
+                    type: 'array',
+                    items: {
+                      allOf: [
+                        adminVerification,
+                        {
+                          type: 'object',
+                          properties: {
+                            currentStatus: currentStatusSchema,
+                            coverage: coverageSchema,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  nextCursor: { ...uuidSchema, nullable: true },
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'Invalid cursor' },
+        ...authenticationErrors,
+      },
+    },
+  },
+  '/api/admin/student-verifications': {
+    get: {
+      summary: 'List student verification requests (ADMIN)',
+      tags,
+      security,
+      parameters: [
+        {
+          name: 'status',
+          in: 'query',
+          schema: { ...statusSchema, default: 'PENDING' },
+        },
+        { name: 'after', in: 'query', schema: uuidSchema },
+      ],
+      responses: {
+        200: {
+          description: 'Up to 50 requests, oldest first',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['items', 'nextCursor'],
+                properties: {
+                  items: { type: 'array', items: adminVerification },
+                  nextCursor: { ...uuidSchema, nullable: true },
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'Invalid status or cursor' },
+        ...authenticationErrors,
+      },
+    },
+  },
+  '/api/admin/student-verifications/{id}': {
+    get: {
+      summary: 'Read a verification request (ADMIN)',
+      tags,
+      security,
+      parameters: [verificationId],
+      responses: {
+        200: {
+          description: 'Verification metadata',
+          content: { 'application/json': { schema: adminVerification } },
+        },
+        400: { description: 'Invalid verification ID' },
+        ...authenticationErrors,
+        404: { description: 'Verification request not found' },
+      },
+    },
+  },
+  '/api/admin/student-verifications/{id}/review': {
+    patch: {
+      summary: 'Decide a pending verification request (ADMIN)',
+      description: 'Approval does not publish the student profile.',
+      tags,
+      security,
+      parameters: [verificationId],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              oneOf: [
+                {
+                  type: 'object',
+                  required: ['status'],
+                  properties: {
+                    status: { type: 'string', enum: ['APPROVED'] },
+                    validUntil: {
+                      ...civilDate,
+                      description: 'Optional end date correction',
+                    },
+                  },
+                  not: { required: ['rejectionReason'] },
+                },
+                {
+                  type: 'object',
+                  required: ['status', 'rejectionReason'],
+                  not: { required: ['validUntil'] },
+                  properties: {
+                    status: { type: 'string', enum: ['REJECTED'] },
+                    rejectionReason,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: 'Recorded decision',
+          content: { 'application/json': { schema: adminVerification } },
+        },
+        400: { description: 'Invalid ID, status or refusal reason' },
+        ...authenticationErrors,
+        404: { description: 'Verification request not found' },
+        409: {
+          description:
+            'The review was completed, its window expired, or approval requires valid dates',
+        },
+      },
+    },
+  },
+  '/api/admin/student-verifications/{id}/document': {
+    get: {
+      summary: 'Download a pending school document (ADMIN)',
+      description:
+        'The API downloads the private object on behalf of the authenticated administrator.',
+      tags,
+      security,
+      parameters: [verificationId],
+      responses: {
+        200: {
+          description: 'Private document attachment',
+          content: { 'application/octet-stream': binaryDocument },
+        },
+        400: { description: 'Invalid verification ID' },
+        ...authenticationErrors,
+        404: { description: 'Pending document not found' },
+        503: { description: 'Private storage unavailable' },
+      },
+    },
+  },
+};

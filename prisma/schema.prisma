@@ -397,6 +397,7 @@ model StudentEducation {
 
   student    StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
   studyField StudyField?    @relation(fields: [studyFieldId], references: [id], onDelete: Restrict)
+  verifications StudentVerification[]
 
   @@unique([studentId, creationKey])
   @@index([studentId])
@@ -661,21 +662,42 @@ model UserReport {
 model StudentVerification {
   id                       String             @id @default(uuid()) @db.Uuid
   studentId                String             @map("student_id") @db.Uuid
-  schoolDocumentStorageKey String             @map("school_document_storage_key")
+  schoolDocumentStorageKey String?            @map("school_document_storage_key")
+  educationId              String?            @map("education_id") @db.Uuid
+  academicYearStart        Int?               @map("academic_year_start")
+  validFrom                DateTime?          @map("valid_from") @db.Date
+  validUntil               DateTime?          @map("valid_until") @db.Date
+  reminderOn               DateTime?          @map("reminder_on") @db.Date
+  renewalDeadline          DateTime?          @map("renewal_deadline") @db.Date
+  replacedOn               DateTime?          @map("replaced_on") @db.Date
+  renewalEmailSentAt       DateTime?          @map("renewal_email_sent_at") @db.Timestamptz(6)
+  catalogOfferId           String?            @map("catalog_offer_id") @db.VarChar(255)
   status                   VerificationStatus @default(PENDING)
   adminComment             String?            @map("admin_comment")
+  rejectionReason          String?            @map("rejection_reason")
   reviewedByUserId         String?            @map("reviewed_by_user_id") @db.Uuid
   reviewedAt               DateTime?          @map("reviewed_at") @db.Timestamptz(6)
+  approvalEmailSentAt      DateTime?          @map("approval_email_sent_at") @db.Timestamptz(6)
   createdAt                DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   student    StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  education  StudentEducation? @relation(fields: [educationId], references: [id], onDelete: SetNull)
   reviewedBy User?          @relation("VerificationReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
 
   @@index([studentId])
   @@index([status])
   @@index([reviewedByUserId])
+  @@index([status, reminderOn])
   @@map("student_verifications")
+}
+
+model StudentVerificationObjectCleanup {
+  storageKey  String   @id @map("storage_key")
+  deleteAfter DateTime @map("delete_after") @db.Timestamptz(6)
+
+  @@index([deleteAfter])
+  @@map("student_verification_object_cleanup")
 }
 
 model Dac7Report {

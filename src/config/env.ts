@@ -112,4 +112,7 @@ export const config = {
   registrationTermsVersion: process.env.REGISTRATION_TERMS_VERSION?.trim(),
   resendApiKey: process.env.RESEND_API_KEY?.trim(),
   emailFrom: process.env.EMAIL_FROM?.trim(),
+  supabaseStorageUrl: process.env.SUPABASE_STORAGE_URL?.trim(),
+  supabaseStorageSecret: process.env.SUPABASE_STORAGE_SECRET?.trim(),
+  studentVerificationBucket: process.env.STUDENT_VERIFICATION_BUCKET?.trim(),
 };

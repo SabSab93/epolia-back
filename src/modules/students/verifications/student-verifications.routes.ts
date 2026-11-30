@@ -1,0 +1,549 @@
+import {
+  certificateCoverage,
+  certificateRenewalDates,
+  dateOnly,
+  parisDate,
+  readCertificateDate,
+  renewalDueWhere,
+  serializeCertificateDates,
+  studentDocumentReviewWindowMs,
+} from '@/modules/students/verifications/student-verification-validity';
+import {
+  AccountStatus,
+  Prisma,
+  UserRole,
+  VerificationStatus,
+} from '@prisma/client';
+import { raw, Router, type Response } from 'express';
+import { AppError } from '@/errors/app-error';
+import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
+import { logAdminAction } from '@/modules/admin-users/admin-audit';
+import { getAuthUser } from '@/modules/auth/auth-user';
+import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireStudent } from '@/modules/students/require-student';
+import {
+  scheduleStudentDocumentDeletion,
+  studentVerificationSelect,
+  submitStudentVerification,
+} from '@/modules/students/verifications/student-verification-documents';
+import {
+  downloadStudentDocument,
+  maxStudentDocumentSize,
+  studentDocumentType,
+  validateStudentDocument,
+  verificationStorageConfigured,
+} from '@/modules/students/verifications/student-verification-storage';
+import {
+  readStudentVerificationReview,
+  studentVerificationOrder,
+} from '@/modules/students/verifications/student-verifications';
+import { prisma } from '@/prisma/client';
+import { uuidRegex } from '@/validation/input-formats';
+
+export const studentVerificationsRouter = Router();
+
+const adminVerificationSelect = {
+  ...studentVerificationSelect,
+  studentId: true,
+  reviewedByUserId: true,
+  catalogOfferId: true,
+};
+
+const activeStudentVerification = {
+  student: {
+    user: {
+      status: AccountStatus.ACTIVE,
+      roles: { some: { role: UserRole.STUDENT } },
+    },
+  },
+} satisfies Prisma.StudentVerificationWhereInput;
+
+const queueSize = 50;
+
+function requireAdmin(response: Response) {
+  const admin = getAuthUser(response);
+  if (!admin.roles.includes(UserRole.ADMIN)) {
+    throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
+  }
+  return admin;
+}
+
+function readVerificationId(id: unknown) {
+  if (typeof id !== 'string' || !uuidRegex.test(id)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Verification ID is invalid');
+  }
+  return id;
+}
+
+function verificationNotFound() {
+  return new AppError(
+    404,
+    'STUDENT_VERIFICATION_NOT_FOUND',
+    'Student verification not found',
+  );
+}
+
+function downloadableVerification(id: string) {
+  return {
+    id,
+    ...activeStudentVerification,
+    status: VerificationStatus.PENDING,
+    OR: [
+      { validFrom: null },
+      {
+        createdAt: {
+          gt: new Date(Date.now() - studentDocumentReviewWindowMs),
+        },
+      },
+    ],
+  } satisfies Prisma.StudentVerificationWhereUniqueInput;
+}
+
+async function prepareApprovedDates(
+  tx: Prisma.TransactionClient,
+  original: {
+    studentId: string;
+    validFrom: Date | null;
+    validUntil: Date | null;
+  },
+  status: VerificationStatus,
+  correctedEnd?: Date,
+) {
+  if (status !== VerificationStatus.APPROVED) return undefined;
+  const validUntil = correctedEnd ?? original.validUntil;
+  if (!original.validFrom || !validUntil) {
+    throw new AppError(
+      409,
+      'STUDENT_VERIFICATION_DATES_REQUIRED',
+      'A dated certificate is required for approval',
+    );
+  }
+  if (validUntil < original.validFrom) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'End date must be on or after the start date',
+    );
+  }
+  const previous = await tx.studentVerification.findFirst({
+    where: {
+      studentId: original.studentId,
+      status: VerificationStatus.APPROVED,
+      validUntil: { not: null },
+    },
+    orderBy: studentVerificationOrder,
+    select: { validUntil: true },
+  });
+  if (previous?.validUntil && validUntil <= previous.validUntil) {
+    throw new AppError(
+      409,
+      'STUDENT_VERIFICATION_NOT_EXTENDED',
+      'Renewal must extend the approved end date',
+    );
+  }
+  return { validUntil, ...certificateRenewalDates(validUntil) };
+}
+
+studentVerificationsRouter.post(
+  '/student-verifications',
+  requireAuthAllowUnverified,
+  studentDocumentRateLimit,
+  (request, response, next) => {
+    requireStudent(response);
+    studentDocumentType(request.get('Content-Type'));
+    if (!verificationStorageConfigured()) {
+      throw new AppError(
+        503,
+        'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+        'Private storage is not configured',
+      );
+    }
+    next();
+  },
+  raw({ type: () => true, inflate: false, limit: maxStudentDocumentSize }),
+  async (request, response) => {
+    const student = requireStudent(response);
+    const { educationId } = request.query;
+    if (typeof educationId !== 'string' || !uuidRegex.test(educationId)) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Education ID is invalid');
+    }
+    const validFrom = readCertificateDate(request.query.validFrom, 'validFrom');
+    const validUntil = readCertificateDate(
+      request.query.validUntil,
+      'validUntil',
+    );
+    if (validUntil < validFrom) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'End date must be on or after the start date',
+      );
+    }
+    const type = studentDocumentType(request.get('Content-Type'));
+    const document = validateStudentDocument(type, request.body);
+    const verification = await submitStudentVerification(
+      student.id,
+      educationId,
+      { validFrom, validUntil },
+      { ...document, type },
+    );
+    response
+      .set('Cache-Control', 'private, no-store')
+      .status(201)
+      .json(serializeCertificateDates(verification));
+  },
+);
+
+studentVerificationsRouter.get(
+  '/student-verifications/me',
+  requireAuthAllowUnverified,
+  async (_request, response) => {
+    const student = requireStudent(response);
+    const profile = await prisma.studentProfile.findUnique({
+      where: { userId: student.id },
+      select: {
+        verifications: {
+          orderBy: studentVerificationOrder,
+          select: studentVerificationSelect,
+        },
+      },
+    });
+    if (!profile) {
+      throw new AppError(
+        404,
+        'STUDENT_PROFILE_NOT_FOUND',
+        'Student profile not found',
+      );
+    }
+
+    const now = new Date();
+    const today = parisDate(now);
+    const latest = profile.verifications[0] ?? null;
+    const approved =
+      profile.verifications.find(
+        (item) =>
+          item.status === VerificationStatus.APPROVED &&
+          item.validFrom &&
+          item.validFrom <= today &&
+          (!item.replacedOn || item.replacedOn > today),
+      ) ?? null;
+    response.set('Cache-Control', 'private, no-store').json({
+      currentStatus: latest?.status ?? null,
+      coverage: certificateCoverage(approved, latest, now),
+      history: profile.verifications.map(serializeCertificateDates),
+    });
+  },
+);
+
+studentVerificationsRouter.get(
+  '/admin/student-verifications',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    requireAdmin(response);
+    const { status = VerificationStatus.PENDING, after } = request.query;
+    if (
+      typeof status !== 'string' ||
+      !Object.values(VerificationStatus).includes(status as VerificationStatus)
+    ) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Verification status is invalid',
+      );
+    }
+    if (
+      after !== undefined &&
+      (typeof after !== 'string' || !uuidRegex.test(after))
+    ) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Page cursor is invalid');
+    }
+
+    const rows = await prisma.studentVerification.findMany({
+      where: {
+        ...activeStudentVerification,
+        status: status as VerificationStatus,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      take: queueSize + 1,
+      select: adminVerificationSelect,
+    });
+    const items = rows.slice(0, queueSize);
+    response.set('Cache-Control', 'private, no-store').json({
+      items: items.map(serializeCertificateDates),
+      nextCursor: rows.length > queueSize ? items[queueSize - 1].id : null,
+    });
+  },
+);
+
+studentVerificationsRouter.get(
+  '/admin/student-verifications/renewals',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    requireAdmin(response);
+    const after = request.query.after;
+    if (
+      after !== undefined &&
+      (typeof after !== 'string' || !uuidRegex.test(after))
+    ) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Page cursor is invalid');
+    }
+    const today = parisDate(new Date());
+    const rows = await prisma.studentVerification.findMany({
+      where: {
+        ...activeStudentVerification,
+        ...renewalDueWhere(today),
+      },
+      orderBy: [{ renewalDeadline: 'asc' }, { id: 'asc' }],
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      take: queueSize + 1,
+      select: {
+        ...adminVerificationSelect,
+        student: {
+          select: {
+            verifications: {
+              orderBy: studentVerificationOrder,
+              take: 1,
+              select: studentVerificationSelect,
+            },
+          },
+        },
+      },
+    });
+    const items = rows
+      .slice(0, queueSize)
+      .map(({ student, ...certificate }) => {
+        const latest = student.verifications[0] ?? null;
+        return {
+          ...serializeCertificateDates(certificate),
+          currentStatus: latest?.status ?? null,
+          coverage: certificateCoverage(certificate, latest, new Date()),
+        };
+      });
+    response.set('Cache-Control', 'private, no-store').json({
+      items,
+      nextCursor: rows.length > queueSize ? items[queueSize - 1].id : null,
+    });
+  },
+);
+
+studentVerificationsRouter.get(
+  '/admin/student-verifications/:id/document',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    const admin = requireAdmin(response);
+    const id = readVerificationId(request.params.id);
+    const verification = await prisma.studentVerification.findUnique({
+      where: downloadableVerification(id),
+      select: { studentId: true, schoolDocumentStorageKey: true },
+    });
+    if (!verification?.schoolDocumentStorageKey) throw verificationNotFound();
+    const document = await downloadStudentDocument(
+      verification.schoolDocumentStorageKey,
+    );
+    await prisma.$transaction(
+      async (tx) => {
+        const reviewer = await tx.user.findUnique({
+          where: {
+            id: admin.id,
+            status: AccountStatus.ACTIVE,
+            roles: { some: { role: UserRole.ADMIN } },
+          },
+          select: { id: true },
+        });
+        if (!reviewer)
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'Active administrator account required',
+          );
+        const pending = await tx.studentVerification.findUnique({
+          where: {
+            ...downloadableVerification(id),
+            schoolDocumentStorageKey: verification.schoolDocumentStorageKey,
+          },
+          select: { id: true },
+        });
+        if (!pending) throw verificationNotFound();
+        await logAdminAction(
+          tx,
+          admin.id,
+          'STUDENT_DOCUMENT_DOWNLOADED',
+          verification.studentId,
+          { verificationId: id },
+        );
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    response
+      .set('Cache-Control', 'private, no-store')
+      .attachment(
+        'justificatif.' +
+          verification.schoolDocumentStorageKey.split('.').at(-1),
+      )
+      .type('application/octet-stream')
+      .send(document);
+  },
+);
+
+studentVerificationsRouter.get(
+  '/admin/student-verifications/:id',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    requireAdmin(response);
+    const id = readVerificationId(request.params.id);
+    const verification = await prisma.studentVerification.findUnique({
+      where: { id, ...activeStudentVerification },
+      select: adminVerificationSelect,
+    });
+    if (!verification) throw verificationNotFound();
+    response
+      .set('Cache-Control', 'private, no-store')
+      .json(serializeCertificateDates(verification));
+  },
+);
+
+studentVerificationsRouter.patch(
+  '/admin/student-verifications/:id/review',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    const admin = requireAdmin(response);
+    const id = readVerificationId(request.params.id);
+    const review = readStudentVerificationReview(request.body);
+    const correctedEnd =
+      request.body.validUntil === undefined
+        ? undefined
+        : readCertificateDate(request.body.validUntil, 'validUntil');
+    if (correctedEnd && review.status !== VerificationStatus.APPROVED) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Only an approval can correct the end date',
+      );
+    }
+
+    const verification = await prisma.$transaction(async (tx) => {
+      // Serialize with changes to the reviewer's account before making a decision.
+      const adminAccount = await tx.user.updateMany({
+        where: { id: admin.id, status: AccountStatus.ACTIVE },
+        data: { status: AccountStatus.ACTIVE },
+      });
+      if (
+        adminAccount.count === 0 ||
+        !(await tx.userRoleAssignment.findUnique({
+          where: { userId_role: { userId: admin.id, role: UserRole.ADMIN } },
+          select: { userId: true },
+        }))
+      ) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'Active administrator account required',
+        );
+      }
+
+      const where = { id, ...activeStudentVerification };
+      const reviewedAt = new Date();
+      const original = await tx.studentVerification.findUnique({
+        where,
+        select: {
+          studentId: true,
+          validFrom: true,
+          validUntil: true,
+          status: true,
+          createdAt: true,
+        },
+      });
+      if (!original) throw verificationNotFound();
+      if (
+        original.status === VerificationStatus.PENDING &&
+        original.validFrom &&
+        original.createdAt.getTime() + studentDocumentReviewWindowMs <=
+          reviewedAt.getTime()
+      ) {
+        throw new AppError(
+          409,
+          'STUDENT_VERIFICATION_REVIEW_EXPIRED',
+          'The review window has expired',
+        );
+      }
+      const dates =
+        original.status === VerificationStatus.PENDING
+          ? await prepareApprovedDates(
+              tx,
+              original,
+              review.status,
+              correctedEnd,
+            )
+          : undefined;
+      const [updated] = await tx.studentVerification.updateManyAndReturn({
+        where: {
+          ...where,
+          status: VerificationStatus.PENDING,
+          schoolDocumentStorageKey: { not: null },
+        },
+        data: { ...review, ...dates, reviewedByUserId: admin.id, reviewedAt },
+        select: { ...adminVerificationSelect, schoolDocumentStorageKey: true },
+      });
+      if (updated) {
+        const { schoolDocumentStorageKey, ...decision } = updated;
+        if (dates && original.validFrom) {
+          const today = parisDate(reviewedAt);
+          const replacedOn =
+            original.validFrom > today ? original.validFrom : today;
+          await tx.studentVerification.updateMany({
+            where: {
+              studentId: updated.studentId,
+              status: VerificationStatus.APPROVED,
+              id: { not: id },
+              OR: [{ replacedOn: null }, { replacedOn: { gt: replacedOn } }],
+            },
+            data: { replacedOn },
+          });
+          if (
+            correctedEnd &&
+            correctedEnd.getTime() !== original.validUntil?.getTime()
+          ) {
+            await logAdminAction(
+              tx,
+              admin.id,
+              'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+              updated.studentId,
+              {
+                verificationId: id,
+                previousValidUntil: original.validUntil
+                  ? dateOnly(original.validUntil)
+                  : null,
+                validUntil: dateOnly(correctedEnd),
+              },
+            );
+          }
+        }
+        await scheduleStudentDocumentDeletion(
+          tx,
+          schoolDocumentStorageKey,
+          reviewedAt,
+        );
+        return decision;
+      }
+
+      if (
+        !(await tx.studentVerification.findUnique({
+          where,
+          select: { id: true },
+        }))
+      ) {
+        throw verificationNotFound();
+      }
+      throw new AppError(
+        409,
+        'STUDENT_VERIFICATION_ALREADY_REVIEWED',
+        'Student verification has already been reviewed',
+      );
+    });
+
+    response
+      .set('Cache-Control', 'private, no-store')
+      .json(serializeCertificateDates(verification));
+  },
+);

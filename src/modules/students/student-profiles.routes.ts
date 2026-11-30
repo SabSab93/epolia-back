@@ -1,9 +1,4 @@
-import {
-  AccountStatus,
-  Prisma,
-  ProfileStatus,
-  VerificationStatus,
-} from '@prisma/client';
+import { AccountStatus, Prisma, ProfileStatus, UserRole } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
 import { isAdult } from '@/modules/auth/age';
@@ -15,6 +10,10 @@ import {
   removeIneligibleSpecialties,
 } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
+import {
+  certificateCoverage,
+  readCertificateContext,
+} from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
 import { uuidRegex, cleanOptionalText } from '@/validation/input-formats';
 import { assertMaxLength, maxLength } from '@/validation/input-limits';
@@ -183,13 +182,16 @@ studentProfilesRouter.get(
 
     // Public read: no lock. A lock here would let anyone block the
     // student's own changes by calling this route in a loop. RepeatableRead
-    // makes the four reads below see the same moment, without locking.
+    // makes the reads below see the same moment, without locking.
     const profile = await prisma.$transaction(
       async (tx) => {
         const profile = await getStudentProfile(tx, request.params.userId);
 
         const owner = await tx.user.findUnique({
-          where: { id: profile.userId },
+          where: {
+            id: profile.userId,
+            roles: { some: { role: UserRole.STUDENT } },
+          },
           select: { status: true, birthDate: true },
         });
         if (
@@ -205,11 +207,12 @@ studentProfilesRouter.get(
           );
         }
 
-        const verification = await tx.studentVerification.findFirst({
-          where: { studentId: profile.userId },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          select: { status: true },
-        });
+        const now = new Date();
+        const { newest, approved } = await readCertificateContext(
+          tx,
+          profile.userId,
+          now,
+        );
         const invalidSpecialties = await tx.studentSpecialty.count({
           where: {
             studentId: profile.userId,
@@ -220,7 +223,7 @@ studentProfilesRouter.get(
         });
 
         if (
-          verification?.status !== VerificationStatus.APPROVED ||
+          !certificateCoverage(approved, newest, now).allowsPublicProfile ||
           invalidSpecialties > 0
         ) {
           throw new AppError(
@@ -244,7 +247,7 @@ studentProfilesRouter.get(
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    response.status(200).json(profile);
+    response.set('Cache-Control', 'no-store').status(200).json(profile);
   },
 );
 
