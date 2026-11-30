@@ -147,6 +147,15 @@ Un code à 6 chiffres est envoyé par e-mail et saisi dans l'application (issue 
 - **Avant confirmation** : la connexion et la création du profil restent possibles. Les futures routes de contact, de mission, de paiement et de publication du profil devront exiger `emailVerified` (disponible dans `response.locals.authUser`).
 - Adresse confirmée, compte actif (`status`) et étudiant approuvé (`StudentVerification`) restent trois états distincts.
 
+## Vérification étudiante
+
+- Configurer une URL de projet Supabase, une clé serveur et un bucket privé dédié dans les trois variables de `.env.example`. Dans le bucket, autoriser PDF, JPEG et PNG, limiter la taille à 10 Mo et réserver l’accès à l’API.
+- L’étudiant envoie le fichier à `POST /api/student-verifications?educationId=<uuid>&validFrom=2026-09-01&validUntil=2027-08-31` avec le `Content-Type` du fichier. Le suivi est disponible dans `GET /api/student-verifications/me`. L’admin peut corriger `validUntil` lors de l’approbation.
+- Le fichier est disponible aux admins pendant l’examen. La décision, l’anonymisation du compte ou 30 jours sans décision déclenchent sa suppression dans le bucket. Après échéance ou refus, l’étudiant peut déposer un nouveau fichier. La décision et son motif restent visibles dans l’historique du compte.
+- Le renouvellement ouvre un mois calendaire avant la date de fin. Une relance est envoyée à l’adresse confirmée via Resend et l’échéance apparaît dans `GET /api/admin/student-verifications/renewals`.
+- Un profil déjà publié reste accessible jusqu’à un mois calendaire après la date de fin, jour limite inclus. Un renouvellement déposé à temps prolonge la visibilité pendant son examen. Après un dépôt tardif, le profil revient en brouillon et doit être republié volontairement. La publication volontaire est suivie dans l’issue #70.
+- Une ancienne approbation sans dates reste consultable dans l’historique. Un nouveau justificatif daté est requis pour la visibilité publique.
+
 ## Où ajouter du code ?
 
 Dans `src/modules/`, chaque domaine regroupe ses routes Express, ses règles métier et ses chemins OpenAPI. Par exemple, les formations se trouvent dans `students/educations/`. Monter les nouveaux routeurs dans `src/app.ts`. Les validations communes sont dans `src/validation/`.

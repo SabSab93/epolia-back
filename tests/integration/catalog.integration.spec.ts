@@ -17,6 +17,7 @@ import { errorHandler } from '@/middlewares/error.middleware';
 import { prisma } from '@/prisma/client';
 import { studentEducationsRouter } from '@/modules/students/educations/student-educations.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
+import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
 import { studentSpecialtiesRouter } from '@/modules/students/specialties/student-specialties.routes';
 import { educationDirectoryRouter } from '@/modules/catalog/education-directory.routes';
 import { studyFieldsRouter } from '@/modules/catalog/study-fields.routes';
@@ -801,10 +802,14 @@ databaseTests(
     });
 
     async function visibleProfile() {
+      const validUntil = relativeDay(30);
       await prisma.studentVerification.create({
         data: {
           studentId,
           status: VerificationStatus.APPROVED,
+          validFrom: relativeDay(-30),
+          validUntil,
+          ...certificateRenewalDates(validUntil),
           schoolDocumentStorageKey: 'test-only-proof',
         },
       });
@@ -813,6 +818,16 @@ databaseTests(
         data: { status: ProfileStatus.VISIBLE },
       });
     }
+
+    it('hides a published profile when the student role is removed', async () => {
+      await visibleProfile();
+      const path = `/api/users/${studentId}/student-profile`;
+      await request(app).get(path).expect(200);
+      await prisma.userRoleAssignment.delete({
+        where: { userId_role: { userId: studentId, role: UserRole.STUDENT } },
+      });
+      await request(app).get(path).expect(404);
+    });
 
     it.each([
       AccountStatus.ACTIVE,

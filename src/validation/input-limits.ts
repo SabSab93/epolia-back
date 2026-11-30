@@ -17,6 +17,7 @@ export const maxLength = {
   specialtySuggestionName: 100,
   specialtySuggestionDescription: 2000,
   specialtySuggestionRejectionReason: 1000,
+  studentVerificationRejectionReason: 500,
 } as const;
 
 export const maxEducationsPerStudent = 20;

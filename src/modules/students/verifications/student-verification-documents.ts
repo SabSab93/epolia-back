@@ -1,0 +1,269 @@
+import { randomUUID } from 'node:crypto';
+import {
+  AccountStatus,
+  type Prisma,
+  UserRole,
+  VerificationStatus,
+} from '@prisma/client';
+import { AppError } from '@/errors/app-error';
+import { unpublishStudentProfile } from '@/modules/students/eligibility';
+import {
+  deleteStudentDocument,
+  isStudentVerificationObjectKey,
+  uploadStudentDocument,
+  type StudentDocumentType,
+} from '@/modules/students/verifications/student-verification-storage';
+import {
+  certificateCoverage,
+  parisDate,
+  readCertificateContext,
+  studentDocumentReviewWindowMs,
+  studentVerificationValiditySelect,
+} from '@/modules/students/verifications/student-verification-validity';
+import { prisma } from '@/prisma/client';
+
+const abandonedUploadMs = 15 * 60 * 1000;
+const cleanupRetryMs = 5 * 60 * 1000;
+const cleanupNoLongerDue = new Error('Document cleanup is no longer due');
+export const studentVerificationSelect = {
+  ...studentVerificationValiditySelect,
+  id: true,
+  rejectionReason: true,
+  educationId: true,
+  reviewedAt: true,
+};
+
+async function findEducation(
+  db: Prisma.TransactionClient,
+  studentId: string,
+  educationId: string,
+) {
+  const education = await db.studentEducation.findUnique({
+    where: { id: educationId, studentId },
+    select: { catalogOfferId: true },
+  });
+  if (!education) {
+    throw new AppError(
+      404,
+      'STUDENT_EDUCATION_NOT_FOUND',
+      'Student education not found',
+    );
+  }
+  return education;
+}
+
+async function assertCanSubmit(
+  db: Prisma.TransactionClient,
+  studentId: string,
+  validUntil: Date,
+  now: Date,
+) {
+  const today = parisDate(now);
+  if (validUntil < today) {
+    throw new AppError(
+      400,
+      'STUDENT_DOCUMENT_ALREADY_EXPIRED',
+      'Submit a certificate that has not already expired',
+    );
+  }
+  const { newest, approved } = await readCertificateContext(db, studentId, now);
+  if (newest?.status === VerificationStatus.PENDING) {
+    throw new AppError(
+      409,
+      'STUDENT_VERIFICATION_ALREADY_PENDING',
+      'A verification request is already pending',
+    );
+  }
+  const previous =
+    newest?.status === VerificationStatus.APPROVED ? newest : approved;
+  if (previous?.reminderOn && previous.reminderOn > today) {
+    throw new AppError(
+      409,
+      'STUDENT_VERIFICATION_RENEWAL_TOO_EARLY',
+      'Renewal opens one month before the end date',
+    );
+  }
+  if (previous?.validUntil && validUntil <= previous.validUntil) {
+    throw new AppError(
+      409,
+      'STUDENT_VERIFICATION_NOT_EXTENDED',
+      'Renewal must extend the approved end date',
+    );
+  }
+  return (
+    Boolean(previous?.validUntil) &&
+    certificateCoverage(approved, newest, now).allowsPublicProfile
+  );
+}
+
+export async function submitStudentVerification(
+  studentId: string,
+  educationId: string,
+  validity: { validFrom: Date; validUntil: Date },
+  document: { type: StudentDocumentType; body: Buffer; extension: string },
+) {
+  await findEducation(prisma, studentId, educationId);
+  await assertCanSubmit(prisma, studentId, validity.validUntil, new Date());
+
+  const storageKey = 'proofs/' + randomUUID() + '.' + document.extension;
+  const provisionalDeadline = new Date(Date.now() + abandonedUploadMs);
+  await prisma.studentVerificationObjectCleanup.create({
+    data: { storageKey, deleteAfter: provisionalDeadline },
+  });
+
+  try {
+    await uploadStudentDocument(storageKey, document.type, document.body);
+    return await prisma.$transaction(async (tx) => {
+      // The account row serializes submissions and account anonymization.
+      const account = await tx.user.updateMany({
+        where: { id: studentId, status: AccountStatus.ACTIVE },
+        data: { status: AccountStatus.ACTIVE },
+      });
+      const role = await tx.userRoleAssignment.findUnique({
+        where: { userId_role: { userId: studentId, role: UserRole.STUDENT } },
+        select: { userId: true },
+      });
+      if (!account.count || !role) {
+        throw new AppError(403, 'FORBIDDEN', 'Active student account required');
+      }
+      const now = new Date();
+      const keepVisibility = await assertCanSubmit(
+        tx,
+        studentId,
+        validity.validUntil,
+        now,
+      );
+      const education = await findEducation(tx, studentId, educationId);
+
+      const reservation = await tx.studentVerificationObjectCleanup.updateMany({
+        where: {
+          storageKey,
+          deleteAfter: { equals: provisionalDeadline, gt: now },
+        },
+        data: {
+          deleteAfter: new Date(now.getTime() + studentDocumentReviewWindowMs),
+        },
+      });
+      if (!reservation.count) {
+        throw new AppError(
+          503,
+          'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+          'Document upload expired',
+        );
+      }
+      if (!keepVisibility) await unpublishStudentProfile(tx, studentId);
+      return tx.studentVerification.create({
+        data: {
+          studentId,
+          educationId,
+          ...validity,
+          catalogOfferId: education.catalogOfferId,
+          schoolDocumentStorageKey: storageKey,
+        },
+        select: studentVerificationSelect,
+      });
+    });
+  } catch (error) {
+    // If the connection failed after commit, the deadline already changed and
+    // the linked document must stay available for review.
+    try {
+      const now = new Date();
+      const abandoned =
+        await prisma.studentVerificationObjectCleanup.updateMany({
+          where: { storageKey, deleteAfter: provisionalDeadline },
+          data: { deleteAfter: now },
+        });
+      if (abandoned.count) await purgeStudentDocument(storageKey, now);
+    } catch {
+      // The original reservation keeps the object scheduled for deletion.
+    }
+    throw error;
+  }
+}
+
+export async function scheduleStudentDocumentDeletion(
+  db: Prisma.TransactionClient,
+  storageKey: string | null,
+  deleteAfter: Date,
+) {
+  if (!storageKey || !isStudentVerificationObjectKey(storageKey)) return;
+  await db.studentVerificationObjectCleanup.upsert({
+    where: { storageKey },
+    create: { storageKey, deleteAfter },
+    update: { deleteAfter },
+  });
+}
+
+export async function deleteAnonymizedStudentVerifications(
+  tx: Prisma.TransactionClient,
+  studentId: string,
+  deleteAfter: Date,
+) {
+  const documents = await tx.studentVerification.findMany({
+    where: { studentId, schoolDocumentStorageKey: { not: null } },
+    select: { schoolDocumentStorageKey: true },
+  });
+  await tx.studentVerification.deleteMany({ where: { studentId } });
+  for (const { schoolDocumentStorageKey } of documents) {
+    await scheduleStudentDocumentDeletion(
+      tx,
+      schoolDocumentStorageKey,
+      deleteAfter,
+    );
+  }
+}
+
+export async function purgeStudentDocument(storageKey: string, now: Date) {
+  const due = { storageKey, deleteAfter: { lte: now } };
+  const retryAt = new Date(Date.now() + cleanupRetryMs);
+  try {
+    await prisma.$transaction(async (tx) => {
+      // The review updates the verification before the cleanup row as well.
+      await tx.studentVerification.updateMany({
+        where: {
+          schoolDocumentStorageKey: storageKey,
+          status: VerificationStatus.PENDING,
+        },
+        data: {
+          status: VerificationStatus.REJECTED,
+          rejectionReason:
+            'Le justificatif est arrivé à échéance avant la décision. Vous pouvez en déposer un nouveau.',
+        },
+      });
+      await tx.studentVerification.updateMany({
+        where: { schoolDocumentStorageKey: storageKey },
+        data: { schoolDocumentStorageKey: null },
+      });
+      const claimed = await tx.studentVerificationObjectCleanup.updateMany({
+        where: due,
+        data: { deleteAfter: retryAt },
+      });
+      if (claimed.count === 0) throw cleanupNoLongerDue;
+    });
+  } catch (error) {
+    if (error === cleanupNoLongerDue) return;
+    throw error;
+  }
+
+  await deleteStudentDocument(storageKey);
+  await prisma.studentVerificationObjectCleanup.deleteMany({
+    where: { storageKey, deleteAfter: retryAt },
+  });
+}
+
+export async function purgeDueStudentDocuments() {
+  const now = new Date();
+  const tasks = await prisma.studentVerificationObjectCleanup.findMany({
+    where: { deleteAfter: { lte: now } },
+    orderBy: { deleteAfter: 'asc' },
+    select: { storageKey: true },
+    take: 20,
+  });
+  for (const { storageKey } of tasks) {
+    try {
+      await purgeStudentDocument(storageKey, now);
+    } catch {
+      console.error('Could not purge a student verification document');
+    }
+  }
+}

@@ -34,3 +34,6 @@ export const loginRateLimit = limitRequests(fifteenMinutes, 10, true);
 
 /** Registration: limits mass sign-ups and the confirmation e-mails they send. */
 export const registerRateLimit = limitRequests(oneHour, 10);
+
+/** Student documents cost more memory and storage bandwidth than JSON routes. */
+export const studentDocumentRateLimit = limitRequests(fifteenMinutes, 10);

@@ -14,6 +14,10 @@ import { usersRouter } from '@/modules/admin-users/users.routes';
 import { authRouter } from '@/modules/auth/auth.routes';
 import { userProfilesRouter } from '@/modules/profiles/user-profiles.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
+import {
+  certificateRenewalDates,
+  parisDate,
+} from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
 
 jest.mock('@/prisma/client', () =>
@@ -279,10 +283,14 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
       where: { userId },
       data: { domainId, status: ProfileStatus.VISIBLE },
     });
+    const validUntil = parisDate(new Date());
     await prisma.studentVerification.create({
       data: {
         studentId: userId,
         status: VerificationStatus.APPROVED,
+        validFrom: validUntil,
+        validUntil,
+        ...certificateRenewalDates(validUntil),
         schoolDocumentStorageKey: 'test/radius-verification',
       },
     });
