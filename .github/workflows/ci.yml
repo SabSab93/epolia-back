@@ -96,3 +96,70 @@ jobs:
         run: npx prisma migrate deploy
       - name: Test PostgreSQL catalog, eligibility and email verification
         run: npm test -- --runInBand integration.spec.ts
+
+  antivirus-integration:
+    name: ClamAV Docker integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      COMPOSE_PROJECT_NAME: epolia-clamav-ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start ClamAV and wait until ready
+        run: docker compose --profile antivirus up --wait --wait-timeout 180 clamav
+
+      - name: Verify ClamAV temporary storage protections
+        run: |
+          docker compose --profile antivirus exec -T clamav awk '
+            $5 == "/tmp" {
+              print
+              split($0, sections, " - ")
+              split(sections[2], filesystem, " ")
+              mount_options = "," $6 ","
+              filesystem_options = "," filesystem[3] ","
+              protected_tmp = filesystem[1] == "tmpfs" &&
+                mount_options ~ /,nosuid,/ &&
+                mount_options ~ /,nodev,/ &&
+                mount_options ~ /,noexec,/ &&
+                filesystem_options ~ /,size=524288k,/ &&
+                filesystem_options ~ /,noswap,/
+            }
+            END {
+              if (!protected_tmp) {
+                print "ClamAV /tmp must be a protected 512 MiB tmpfs with noswap" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' /proc/self/mountinfo
+
+      - name: Scan a test document with ClamAV
+        run: |
+          test "$(docker compose --profile antivirus port clamav 3310)" = "127.0.0.1:3310"
+          python3 - <<'PYTHON'
+          import socket
+
+          document = b"Epolia ClamAV test document"
+          expected = b"stream: OK\0"
+          request = b"zINSTREAM\0" + len(document).to_bytes(4, "big") + document + bytes(4)
+          with socket.create_connection(("127.0.0.1", 3310), timeout=10) as scanner:
+              scanner.sendall(request)
+              with scanner.makefile("rb") as reply:
+                  verdict = reply.read(len(expected))
+          if verdict != expected:
+              raise SystemExit(f"Unexpected ClamAV verdict: {verdict!r}")
+          print("ClamAV verdict: CLEAN")
+          PYTHON
+
+      - name: Show ClamAV logs on failure
+        if: failure()
+        run: docker compose --profile antivirus logs clamav
+
+      - name: Stop ClamAV and remove test volumes
+        if: always()
+        run: docker compose --profile antivirus down --volumes

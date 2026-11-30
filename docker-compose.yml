@@ -26,12 +26,21 @@ services:
       CLAMD_CONF_AlertExceedsMax: "yes"
     ports:
       - "127.0.0.1:3310:3310"
-    tmpfs:
-      # Keep scan files in memory without swap (requires Linux 6.4+).
-      - /tmp:mode=1777,size=512m,nosuid,nodev,noexec,noswap
     volumes:
       - epolia_clamav_data:/var/lib/clamav
+      - type: volume
+        source: epolia_clamav_tmp
+        target: /tmp
+        volume:
+          nocopy: true
 
 volumes:
   epolia_postgres_data:
   epolia_clamav_data:
+  epolia_clamav_tmp:
+    # The local driver passes noswap to the kernel (requires Linux 6.4+).
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: mode=1777,size=512m,nosuid,nodev,noexec,noswap
