@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
 import { config } from '@/config/env';
+import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import { purgeDueStudentDocuments } from '@/modules/students/verifications/student-verification-documents';
 import { maxStudentDocumentSize } from '@/modules/students/verifications/student-verification-storage';
 import {
@@ -16,6 +17,7 @@ import { prisma } from '@/prisma/client';
 jest.mock('@/prisma/client', () =>
   jest.requireActual('@root/tests/integration/test-database'),
 );
+jest.mock('@/modules/students/verifications/student-verification-antivirus');
 
 const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
   ? describe
@@ -42,6 +44,8 @@ const defaultDates = {
 describeDatabase('Student verification decisions', () => {
   const accounts: string[] = [];
   const objects = new Map<string, Buffer>();
+  const trustProxy = app.get('trust proxy');
+  let uploadClient = 0;
 
   async function createAccount(role: UserRole, withProfile = true) {
     const id = randomUUID();
@@ -72,6 +76,7 @@ describeDatabase('Student verification decisions', () => {
       data: {
         studentId,
         status,
+        scanStatus: 'CLEAN',
         createdAt,
         validFrom: new Date(defaultDates.validFrom),
         validUntil: new Date(defaultDates.validUntil),
@@ -97,11 +102,20 @@ describeDatabase('Student verification decisions', () => {
       .post(submitPath)
       .query({ educationId, ...defaultDates })
       .set('Authorization', authorization)
+      .set('X-Forwarded-For', '192.0.2.' + uploadClient)
       .set('Content-Type', 'application/pdf')
       .send(bytes);
   }
 
+  beforeAll(() => {
+    // Supertest uses the same loopback address for every test. Give each
+    // scenario its own client address while keeping the real rate limiter.
+    app.set('trust proxy', 'loopback');
+  });
+
   beforeEach(() => {
+    uploadClient += 1;
+    jest.mocked(scanStudentDocument).mockReset().mockResolvedValue('CLEAN');
     jest.replaceProperty(
       config,
       'supabaseStorageUrl',
@@ -156,6 +170,7 @@ describeDatabase('Student verification decisions', () => {
   });
 
   afterAll(async () => {
+    app.set('trust proxy', trustProxy);
     await prisma.$disconnect();
   });
 
@@ -382,6 +397,7 @@ describeDatabase('Student verification decisions', () => {
       educationId: education.id,
       ...defaultDates,
       status: 'PENDING',
+      scanStatus: 'CLEAN',
     });
     expect(submitted.body).not.toHaveProperty('schoolDocumentStorageKey');
     expect(objects.size).toBe(1);
@@ -391,6 +407,20 @@ describeDatabase('Student verification decisions', () => {
       .get(documentPath)
       .set('Authorization', student.authorization)
       .expect(403);
+    await prisma.studentVerification.update({
+      where: { id: submitted.body.id },
+      data: { scanStatus: null },
+    });
+    const callsBefore = jest.mocked(globalThis.fetch).mock.calls.length;
+    await request(app)
+      .get(documentPath)
+      .set('Authorization', admin.authorization)
+      .expect(404);
+    expect(jest.mocked(globalThis.fetch).mock.calls).toHaveLength(callsBefore);
+    await prisma.studentVerification.update({
+      where: { id: submitted.body.id },
+      data: { scanStatus: 'CLEAN' },
+    });
     const attachment = await request(app)
       .get(documentPath)
       .set('Authorization', admin.authorization)
@@ -424,6 +454,57 @@ describeDatabase('Student verification decisions', () => {
         rejectionReason: 'Justificatif illisible',
       },
     ]);
+  });
+
+  it('blocks a failed scan, records a detection without an object and accepts a clean replacement', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Formation test' },
+    });
+    jest
+      .mocked(scanStudentDocument)
+      .mockResolvedValueOnce('UNAVAILABLE')
+      .mockResolvedValueOnce('DETECTED');
+
+    await upload(student.authorization, education.id)
+      .expect(503)
+      .expect(({ body }) =>
+        expect(body.code).toBe('STUDENT_DOCUMENT_SCAN_UNAVAILABLE'),
+      );
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(0);
+    await upload(student.authorization, education.id)
+      .expect(422)
+      .expect(({ body }) =>
+        expect(body.code).toBe('STUDENT_DOCUMENT_DETECTED'),
+      );
+    const refused = await prisma.studentVerification.findFirstOrThrow({
+      where: { studentId: student.id },
+    });
+    expect(refused).toMatchObject({
+      status: 'REJECTED',
+      scanStatus: 'DETECTED',
+      schoolDocumentStorageKey: null,
+      rejectionReason: expect.stringContaining('déposer un autre justificatif'),
+    });
+    await request(app)
+      .get(adminPath + '/' + refused.id + '/document')
+      .set('Authorization', admin.authorization)
+      .expect(404);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    const replacement = await upload(
+      student.authorization,
+      education.id,
+    ).expect(201);
+    expect(replacement.body).toMatchObject({
+      status: 'PENDING',
+      scanStatus: 'CLEAN',
+    });
+    expect(objects.size).toBe(1);
   });
 
   it('rejects empty, oversized and incompatible documents before storing an object', async () => {
@@ -476,6 +557,19 @@ describeDatabase('Student verification decisions', () => {
     );
     const reviewPath = pending.body.id as string;
     const correctedEnd = dateOnly(new Date(today.getTime() + 7 * 86_400_000));
+    await prisma.studentVerification.update({
+      where: { id: reviewPath },
+      data: { scanStatus: null },
+    });
+    const blocked = await review(admin.authorization, reviewPath, {
+      status: 'APPROVED',
+      validUntil: correctedEnd,
+    }).expect(409);
+    expect(blocked.body.code).toBe('STUDENT_DOCUMENT_SCAN_NOT_CLEAN');
+    await prisma.studentVerification.update({
+      where: { id: reviewPath },
+      data: { scanStatus: 'CLEAN' },
+    });
     await review(admin.authorization, reviewPath, {
       status: 'APPROVED',
       validUntil: '2000-01-01',

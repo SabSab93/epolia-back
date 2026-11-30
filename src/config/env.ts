@@ -115,4 +115,5 @@ export const config = {
   supabaseStorageUrl: process.env.SUPABASE_STORAGE_URL?.trim(),
   supabaseStorageSecret: process.env.SUPABASE_STORAGE_SECRET?.trim(),
   studentVerificationBucket: process.env.STUDENT_VERIFICATION_BUCKET?.trim(),
+  clamavPort: process.env.CLAMAV_PORT?.trim(),
 };
