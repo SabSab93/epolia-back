@@ -6,6 +6,7 @@ import {
   VerificationStatus,
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
+import { deleteStudentVerificationAuditLogs } from '@/modules/admin-users/admin-audit';
 import { unpublishStudentProfile } from '@/modules/students/eligibility';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import {
@@ -161,6 +162,7 @@ export async function submitStudentVerification(
             where: {
               storageKey,
               deleteAfter: { equals: provisionalDeadline, gt: now },
+              nextAttemptAt: null,
             },
             data: {
               deleteAfter: new Date(
@@ -204,7 +206,11 @@ export async function submitStudentVerification(
       const now = new Date();
       const abandoned =
         await prisma.studentVerificationObjectCleanup.updateMany({
-          where: { storageKey, deleteAfter: provisionalDeadline },
+          where: {
+            storageKey,
+            deleteAfter: provisionalDeadline,
+            nextAttemptAt: null,
+          },
           data: { deleteAfter: now },
         });
       if (abandoned.count) await purgeStudentDocument(storageKey, now);
@@ -224,7 +230,7 @@ export async function scheduleStudentDocumentDeletion(
   await db.studentVerificationObjectCleanup.upsert({
     where: { storageKey },
     create: { storageKey, deleteAfter },
-    update: { deleteAfter },
+    update: { deleteAfter, nextAttemptAt: null },
   });
 }
 
@@ -238,6 +244,7 @@ export async function deleteAnonymizedStudentVerifications(
     select: { schoolDocumentStorageKey: true },
   });
   await tx.studentVerification.deleteMany({ where: { studentId } });
+  await deleteStudentVerificationAuditLogs(tx, studentId);
   for (const { schoolDocumentStorageKey } of documents) {
     await scheduleStudentDocumentDeletion(
       tx,
@@ -247,8 +254,14 @@ export async function deleteAnonymizedStudentVerifications(
   }
 }
 
+function cleanupReadyAt(now: Date) {
+  return {
+    deleteAfter: { lte: now },
+    OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+  } satisfies Prisma.StudentVerificationObjectCleanupWhereInput;
+}
+
 export async function purgeStudentDocument(storageKey: string, now: Date) {
-  const due = { storageKey, deleteAfter: { lte: now } };
   const retryAt = new Date(Date.now() + cleanupRetryMs);
   try {
     await prisma.$transaction(async (tx) => {
@@ -269,8 +282,8 @@ export async function purgeStudentDocument(storageKey: string, now: Date) {
         data: { schoolDocumentStorageKey: null },
       });
       const claimed = await tx.studentVerificationObjectCleanup.updateMany({
-        where: due,
-        data: { deleteAfter: retryAt },
+        where: { storageKey, ...cleanupReadyAt(now) },
+        data: { nextAttemptAt: retryAt },
       });
       if (claimed.count === 0) throw cleanupNoLongerDue;
     });
@@ -281,23 +294,42 @@ export async function purgeStudentDocument(storageKey: string, now: Date) {
 
   await deleteStudentDocument(storageKey);
   await prisma.studentVerificationObjectCleanup.deleteMany({
-    where: { storageKey, deleteAfter: retryAt },
+    where: { storageKey, nextAttemptAt: retryAt },
   });
 }
 
 export async function purgeDueStudentDocuments() {
   const now = new Date();
   const tasks = await prisma.studentVerificationObjectCleanup.findMany({
-    where: { deleteAfter: { lte: now } },
+    where: cleanupReadyAt(now),
     orderBy: { deleteAfter: 'asc' },
     select: { storageKey: true },
     take: 20,
   });
+  let failedAttempts = 0;
   for (const { storageKey } of tasks) {
     try {
       await purgeStudentDocument(storageKey, now);
     } catch {
-      console.error('Could not purge a student verification document');
+      failedAttempts += 1;
     }
+  }
+  const overdue = await prisma.studentVerificationObjectCleanup.aggregate({
+    where: { deleteAfter: { lte: now } },
+    _count: true,
+    _min: { deleteAfter: true },
+  });
+  if (overdue._count > 0 || failedAttempts > 0) {
+    const oldest = overdue._min.deleteAfter;
+    console.error(
+      JSON.stringify({
+        event: 'student_document_cleanup_overdue',
+        overdueCount: overdue._count,
+        oldestDelaySeconds: oldest
+          ? Math.floor((now.getTime() - oldest.getTime()) / 1000)
+          : 0,
+        failedAttempts,
+      }),
+    );
   }
 }

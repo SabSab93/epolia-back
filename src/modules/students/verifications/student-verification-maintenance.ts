@@ -7,6 +7,7 @@ import {
 import { config } from '@/config/env';
 import { sendEmail } from '@/modules/auth/email/email';
 import { purgeDueStudentDocuments } from '@/modules/students/verifications/student-verification-documents';
+import { purgeStudentVerificationHistory } from '@/modules/students/verifications/student-verification-retention';
 import { verificationStorageConfigured } from '@/modules/students/verifications/student-verification-storage';
 import {
   parisDate,
@@ -117,9 +118,14 @@ export async function sendVerificationEmails(
 
 export function startStudentVerificationMaintenance() {
   const hasStorage = verificationStorageConfigured();
-  if (!hasStorage && !(config.resendApiKey && config.emailFrom)) return;
+  let historyCursor: string | undefined;
   const run = async () => {
     await Promise.allSettled([
+      purgeStudentVerificationHistory(new Date(), historyCursor).then(
+        (cursor) => {
+          historyCursor = cursor;
+        },
+      ),
       hasStorage ? purgeDueStudentDocuments() : undefined,
       sendVerificationEmails('approval'),
       sendVerificationEmails('renewal'),
