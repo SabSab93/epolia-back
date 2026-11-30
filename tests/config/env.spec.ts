@@ -19,6 +19,7 @@ describe('Environment configuration', () => {
     delete process.env.PORT;
     delete process.env.TRUST_PROXY;
     delete process.env.DATABASE_SSL_CA;
+    delete process.env.STUDENT_VERIFICATION_REVIEWER_IDS;
   });
 
   afterEach(() => {
@@ -112,6 +113,32 @@ describe('Environment configuration', () => {
     process.env.CORS_ORIGIN = '*';
 
     expect(loadConfig().corsOrigin).toBe(true);
+  });
+
+  it('uses an empty student verification reviewer list by default', () => {
+    process.env.NODE_ENV = 'test';
+
+    expect(loadConfig().studentVerificationReviewerIds.size).toBe(0);
+  });
+
+  it('reads a comma-separated list of reviewer UUIDs', () => {
+    process.env.NODE_ENV = 'test';
+    const first = '2a5a079d-85b3-4ee7-a8c0-8ff4dea0de5a';
+    const second = '24ae36d6-79fa-40d1-859f-4e8d6a4ff927';
+    process.env.STUDENT_VERIFICATION_REVIEWER_IDS = ` ${first.toUpperCase()}, ${second}, ${first} `;
+
+    expect(loadConfig().studentVerificationReviewerIds).toEqual(
+      new Set([first, second]),
+    );
+  });
+
+  it('rejects invalid reviewer entries', () => {
+    process.env.NODE_ENV = 'test';
+    process.env.STUDENT_VERIFICATION_REVIEWER_IDS = 'admin@example.test';
+
+    expect(loadConfig).toThrow(
+      'STUDENT_VERIFICATION_REVIEWER_IDS must contain only user UUIDs',
+    );
   });
 
   describe('Production', () => {

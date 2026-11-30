@@ -138,10 +138,12 @@ async function purgeVerification(id: string, cutoff: Date) {
         select: retentionSelect,
       });
       if (!row) return;
+      const decisionOn = row.reviewedAt ? parisDate(row.reviewedAt) : null;
+      if (decisionOn && decisionOn > cutoff) return;
       const closedOn =
         row.status === VerificationStatus.APPROVED
           ? await coverageEndedOn(tx, row)
-          : parisDate(row.reviewedAt ?? reviewExpiresAt(row.createdAt));
+          : (decisionOn ?? parisDate(reviewExpiresAt(row.createdAt)));
       if (closedOn > cutoff) return;
 
       await tx.studentVerification.delete({ where: { id } });
