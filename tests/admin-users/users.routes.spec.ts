@@ -37,7 +37,7 @@ jest.mock('@/prisma/client', () => {
     privacyRequest: {
       create: jest.fn(),
     },
-    adminAuditLog: { create: jest.fn() },
+    adminAuditLog: { create: jest.fn(), deleteMany: jest.fn() },
     userProfile: { deleteMany: jest.fn() },
     notification: { deleteMany: jest.fn() },
     favorite: { deleteMany: jest.fn() },
@@ -120,7 +120,7 @@ type PrismaMock = {
   privacyRequest: {
     create: SingleArgMock;
   };
-  adminAuditLog: { create: SingleArgMock };
+  adminAuditLog: { create: SingleArgMock; deleteMany: SingleArgMock };
   userProfile: { deleteMany: SingleArgMock };
   notification: { deleteMany: SingleArgMock };
   favorite: { deleteMany: SingleArgMock };
@@ -824,6 +824,18 @@ describe('Users routes', () => {
         where: { studentId: userMock.id },
       });
     }
+    expect(prismaMock.adminAuditLog.deleteMany).toHaveBeenCalledWith({
+      where: {
+        targetType: 'USER',
+        targetId: userMock.id,
+        action: {
+          in: [
+            'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+            'STUDENT_DOCUMENT_DOWNLOADED',
+          ],
+        },
+      },
+    });
     expect(prismaMock.studentProfile.updateMany).toHaveBeenCalledWith({
       where: { userId: userMock.id },
       data: {

@@ -6,6 +6,7 @@ import app from '@/app';
 import { config } from '@/config/env';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import { purgeDueStudentDocuments } from '@/modules/students/verifications/student-verification-documents';
+import { purgeStudentVerificationHistory } from '@/modules/students/verifications/student-verification-retention';
 import { maxStudentDocumentSize } from '@/modules/students/verifications/student-verification-storage';
 import {
   certificateRenewalDates,
@@ -296,6 +297,9 @@ describeDatabase('Student verification decisions', () => {
     objects.set(otherKey, document);
     const storageMock = jest.mocked(globalThis.fetch);
     const defaultFetch = storageMock.getMockImplementation()!;
+    const cleanupLog = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
     storageMock.mockImplementation(async (input, init) => {
       if (init?.method === 'DELETE' && String(init.body).includes(failingKey)) {
         return new Response(null, { status: 503 });
@@ -307,9 +311,126 @@ describeDatabase('Student verification decisions', () => {
     const retry = await prisma.studentVerificationObjectCleanup.findUnique({
       where: { storageKey: failingKey },
     });
-    expect(retry?.deleteAfter.getTime()).toBeGreaterThan(Date.now());
+    expect(retry?.deleteAfter).toEqual(due);
+    expect(retry?.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now());
     expect(objects.has(otherKey)).toBe(false);
     expect(objects.has(failingKey)).toBe(true);
+    expect(cleanupLog).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(cleanupLog.mock.calls[0][0])).toEqual({
+      event: 'student_document_cleanup_overdue',
+      overdueCount: 1,
+      oldestDelaySeconds: expect.any(Number),
+      failedAttempts: 1,
+    });
+
+    cleanupLog.mockClear();
+    storageMock.mockClear();
+    await purgeDueStudentDocuments();
+    expect(storageMock).not.toHaveBeenCalled();
+    expect(JSON.parse(cleanupLog.mock.calls[0][0])).toMatchObject({
+      overdueCount: 1,
+      failedAttempts: 0,
+    });
+
+    cleanupLog.mockClear();
+    storageMock.mockImplementation(defaultFetch);
+    await prisma.studentVerificationObjectCleanup.update({
+      where: { storageKey: failingKey },
+      data: { nextAttemptAt: due },
+    });
+    await purgeDueStudentDocuments();
+    expect(objects.has(failingKey)).toBe(false);
+    expect(
+      await prisma.studentVerificationObjectCleanup.findUnique({
+        where: { storageKey: failingKey },
+      }),
+    ).toBeNull();
+    expect(cleanupLog).not.toHaveBeenCalled();
+  });
+
+  it('keeps approval history for 90 days after a timely renewal closes and purges its linked audit events', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const validUntil = new Date('2026-06-25');
+    const verification = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        status: 'APPROVED',
+        createdAt: new Date('2026-01-03T10:00:00Z'),
+        reviewedAt: new Date('2026-01-04T10:00:00Z'),
+        validFrom: new Date('2026-01-01'),
+        validUntil,
+        ...certificateRenewalDates(validUntil),
+      },
+    });
+    const renewal = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        status: 'REJECTED',
+        createdAt: new Date('2026-07-25T12:00:00Z'),
+        reviewedAt: new Date('2026-08-18T12:00:00Z'),
+      },
+    });
+    const audit = await prisma.adminAuditLog.create({
+      data: {
+        adminUserId: admin.id,
+        action: 'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+        targetType: 'USER',
+        targetId: student.id,
+        details: { verificationId: verification.id },
+      },
+    });
+
+    await purgeStudentVerificationHistory(new Date('2026-11-15T12:00:00Z'));
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(2);
+    await purgeStudentVerificationHistory(new Date('2026-11-16T12:00:00Z'));
+    expect(
+      await prisma.studentVerification.count({
+        where: { id: { in: [verification.id, renewal.id] } },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.adminAuditLog.findUnique({ where: { id: audit.id } }),
+    ).toBeNull();
+  });
+
+  it('purges an expired request without losing its object deletion task', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const storageKey = 'proofs/' + randomUUID() + '.pdf';
+    const expired = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        createdAt: new Date('2026-01-01T12:00:00Z'),
+        schoolDocumentStorageKey: storageKey,
+      },
+    });
+    try {
+      await purgeStudentVerificationHistory(new Date('2026-04-30T12:00:00Z'));
+      expect(
+        await prisma.studentVerification.findUnique({
+          where: { id: expired.id },
+        }),
+      ).not.toBeNull();
+      await purgeStudentVerificationHistory(new Date('2026-05-01T12:00:00Z'));
+      expect(
+        await prisma.studentVerification.findUnique({
+          where: { id: expired.id },
+        }),
+      ).toBeNull();
+      expect(
+        await prisma.studentVerificationObjectCleanup.findUnique({
+          where: { storageKey },
+        }),
+      ).toMatchObject({ deleteAfter: new Date('2026-01-31T12:00:00Z') });
+    } finally {
+      await prisma.studentVerificationObjectCleanup.deleteMany({
+        where: { storageKey },
+      });
+    }
   });
 
   it('requires a refusal reason and keeps it separate from internal notes', async () => {

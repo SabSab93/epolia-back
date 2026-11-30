@@ -31,3 +31,25 @@ export async function logAdminAction(
     },
   });
 }
+
+export function deleteStudentVerificationAuditLogs(
+  db: Prisma.TransactionClient,
+  studentId: string,
+  verificationId?: string,
+) {
+  return db.adminAuditLog.deleteMany({
+    where: {
+      targetType: 'USER',
+      targetId: studentId,
+      action: {
+        in: [
+          'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+          'STUDENT_DOCUMENT_DOWNLOADED',
+        ],
+      },
+      ...(verificationId
+        ? { details: { path: ['verificationId'], equals: verificationId } }
+        : {}),
+    },
+  });
+}

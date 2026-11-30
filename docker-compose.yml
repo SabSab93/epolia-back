@@ -20,8 +20,15 @@ services:
   clamav:
     image: clamav/clamav:1.4.7-debian13-slim
     profiles: ["antivirus"]
+    environment:
+      TMPDIR: /tmp
+      CLAMD_CONF_AlertEncrypted: "yes"
+      CLAMD_CONF_AlertExceedsMax: "yes"
     ports:
       - "127.0.0.1:3310:3310"
+    tmpfs:
+      # Keep scan files in memory without swap (requires Linux 6.4+).
+      - /tmp:mode=1777,size=512m,nosuid,nodev,noexec,noswap
     volumes:
       - epolia_clamav_data:/var/lib/clamav
 

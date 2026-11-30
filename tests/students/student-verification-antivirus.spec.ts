@@ -49,6 +49,8 @@ it('streams a document to localhost and accepts a complete favorable reply', asy
 
 it.each([
   ['stream: Test-Signature FOUND\0', 'DETECTED'],
+  ['stream: Heuristics.Encrypted.PDF FOUND\0', 'DETECTED'],
+  ['stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND\0', 'DETECTED'],
   ['INSTREAM size limit exceeded. ERROR\0', 'UNAVAILABLE'],
   ['stream: OK\0unexpected data', 'UNAVAILABLE'],
   ['x'.repeat(1025), 'UNAVAILABLE'],

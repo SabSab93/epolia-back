@@ -699,8 +699,9 @@ model StudentVerification {
 }
 
 model StudentVerificationObjectCleanup {
-  storageKey  String   @id @map("storage_key")
-  deleteAfter DateTime @map("delete_after") @db.Timestamptz(6)
+  storageKey    String    @id @map("storage_key")
+  deleteAfter   DateTime  @map("delete_after") @db.Timestamptz(6)
+  nextAttemptAt DateTime? @map("next_attempt_at") @db.Timestamptz(6)
 
   @@index([deleteAfter])
   @@map("student_verification_object_cleanup")
