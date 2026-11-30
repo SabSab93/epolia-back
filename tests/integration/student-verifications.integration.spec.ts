@@ -45,10 +45,15 @@ const defaultDates = {
 describeDatabase('Student verification decisions', () => {
   const accounts: string[] = [];
   const objects = new Map<string, Buffer>();
+  const reviewerIds = new Set<string>();
   const trustProxy = app.get('trust proxy');
   let uploadClient = 0;
 
-  async function createAccount(role: UserRole, withProfile = true) {
+  async function createAccount(
+    role: UserRole,
+    withProfile = true,
+    canReview = role === UserRole.ADMIN,
+  ) {
     const id = randomUUID();
     await prisma.user.create({
       data: {
@@ -61,6 +66,7 @@ describeDatabase('Student verification decisions', () => {
       },
     });
     accounts.push(id);
+    if (canReview) reviewerIds.add(id);
     return {
       id,
       authorization:
@@ -116,6 +122,8 @@ describeDatabase('Student verification decisions', () => {
 
   beforeEach(() => {
     uploadClient += 1;
+    reviewerIds.clear();
+    jest.replaceProperty(config, 'studentVerificationReviewerIds', reviewerIds);
     jest.mocked(scanStudentDocument).mockReset().mockResolvedValue('CLEAN');
     jest.replaceProperty(
       config,
@@ -213,9 +221,10 @@ describeDatabase('Student verification decisions', () => {
     expect(result.body.history[0]).not.toHaveProperty('reviewedByUserId');
   });
 
-  it('limits the review queue and details to active administrators', async () => {
-    const student = await createAccount(UserRole.STUDENT);
+  it('limits verification data and actions to active admins on the reviewer list', async () => {
+    const student = await createAccount(UserRole.STUDENT, true, true);
     const activeAdmin = await createAccount(UserRole.ADMIN);
+    const otherAdmin = await createAccount(UserRole.ADMIN, true, false);
     const pending = await createVerification(student.id);
     const rejected = await createVerification(
       student.id,
@@ -234,6 +243,28 @@ describeDatabase('Student verification decisions', () => {
     await review(student.authorization, pending.id, {
       status: 'APPROVED',
     }).expect(403);
+
+    for (const path of [
+      adminPath,
+      adminPath + '?reviewable=true',
+      adminPath + '/renewals',
+      detailPath,
+      detailPath + '?reviewable=true',
+      detailPath + '/document',
+    ]) {
+      await request(app)
+        .get(path)
+        .set('Authorization', otherAdmin.authorization)
+        .expect(403)
+        .expect(({ body }) =>
+          expect(body.code).toBe('STUDENT_VERIFICATION_REVIEW_FORBIDDEN'),
+        );
+    }
+    await review(otherAdmin.authorization, pending.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Test fixture',
+    }).expect(403);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
 
     const queue = await request(app)
       .get(adminPath)
@@ -254,6 +285,40 @@ describeDatabase('Student verification decisions', () => {
       studentId: student.id,
     });
     expect(detail.text).not.toContain('fixture/private');
+
+    await prisma.userProfile.create({
+      data: { userId: student.id, firstName: 'Camille', lastName: 'Martin' },
+    });
+    const reviewable = await request(app)
+      .get(adminPath + '?reviewable=true')
+      .set('Authorization', activeAdmin.authorization)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+    const namedRequest = {
+      id: pending.id,
+      firstName: 'Camille',
+      lastName: 'Martin',
+      status: 'PENDING',
+      scanStatus: 'CLEAN',
+      ...defaultDates,
+      createdAt: pending.createdAt.toISOString(),
+    };
+    expect(reviewable.body.items).toContainEqual(namedRequest);
+    expect(reviewable.body.items).not.toContainEqual(
+      expect.objectContaining({ id: rejected.id }),
+    );
+    await request(app)
+      .get(detailPath + '?reviewable=true')
+      .set('Authorization', activeAdmin.authorization)
+      .expect(200, namedRequest);
+    await prisma.studentVerification.update({
+      where: { id: pending.id },
+      data: { scanStatus: null },
+    });
+    await request(app)
+      .get(detailPath + '?reviewable=true')
+      .set('Authorization', activeAdmin.authorization)
+      .expect(404);
     await prisma.user.update({
       where: { id: activeAdmin.id },
       data: { status: AccountStatus.SUSPENDED },
@@ -396,6 +461,43 @@ describeDatabase('Student verification decisions', () => {
     expect(
       await prisma.adminAuditLog.findUnique({ where: { id: audit.id } }),
     ).toBeNull();
+  });
+
+  it('keeps an approval of a past validity period and its corrections for 90 days after the decision', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const verification = await createVerification(student.id);
+    const dayMs = 86_400_000;
+    const decision = await review(admin.authorization, verification.id, {
+      status: 'APPROVED',
+      validFrom: dateOnly(new Date(today.getTime() - 365 * dayMs)),
+      validUntil: dateOnly(new Date(today.getTime() - 180 * dayMs)),
+    }).expect(200);
+    const decisionOn = parisDate(new Date(decision.body.reviewedAt));
+    const auditWhere = {
+      adminUserId: admin.id,
+      targetId: student.id,
+    };
+
+    await purgeStudentVerificationHistory(
+      new Date(decisionOn.getTime() + 89 * dayMs),
+    );
+    expect(
+      await prisma.studentVerification.findUnique({
+        where: { id: verification.id },
+      }),
+    ).not.toBeNull();
+    expect(await prisma.adminAuditLog.count({ where: auditWhere })).toBe(2);
+
+    await purgeStudentVerificationHistory(
+      new Date(decisionOn.getTime() + 90 * dayMs),
+    );
+    expect(
+      await prisma.studentVerification.findUnique({
+        where: { id: verification.id },
+      }),
+    ).toBeNull();
+    expect(await prisma.adminAuditLog.count({ where: auditWhere })).toBe(0);
   });
 
   it('purges an expired request without losing its object deletion task', async () => {
@@ -667,7 +769,7 @@ describeDatabase('Student verification decisions', () => {
     ).toBe(1);
   });
 
-  it('lets the administrator correct the end date and schedules renewal from that date', async () => {
+  it('uses the corrected start for replacement and the corrected end for renewal', async () => {
     const student = await createAccount(UserRole.STUDENT);
     const admin = await createAccount(UserRole.ADMIN);
     const education = await prisma.studentEducation.create({
@@ -677,6 +779,15 @@ describeDatabase('Student verification decisions', () => {
       201,
     );
     const reviewPath = pending.body.id as string;
+    const previous = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        status: 'APPROVED',
+        validFrom: new Date(today.getTime() - 365 * 86_400_000),
+        validUntil: new Date(today.getTime() - 86_400_000),
+      },
+    });
+    const correctedStart = dateOnly(new Date(today.getTime() + 2 * 86_400_000));
     const correctedEnd = dateOnly(new Date(today.getTime() + 7 * 86_400_000));
     await prisma.studentVerification.update({
       where: { id: reviewPath },
@@ -693,15 +804,50 @@ describeDatabase('Student verification decisions', () => {
     });
     await review(admin.authorization, reviewPath, {
       status: 'APPROVED',
-      validUntil: '2000-01-01',
+      validFrom: correctedEnd,
+      validUntil: correctedStart,
+    }).expect(400);
+    await review(admin.authorization, reviewPath, {
+      status: 'REJECTED',
+      rejectionReason: 'Test fixture',
+      validFrom: correctedStart,
     }).expect(400);
     const decision = await review(admin.authorization, reviewPath, {
       status: 'APPROVED',
+      validFrom: correctedStart,
       validUntil: correctedEnd,
     }).expect(200);
     expect(decision.body).toMatchObject({
+      validFrom: correctedStart,
       validUntil: correctedEnd,
       status: 'APPROVED',
+    });
+    const replaced = await prisma.studentVerification.findUniqueOrThrow({
+      where: { id: previous.id },
+    });
+    expect(replaced.replacedOn).toEqual(new Date(correctedStart));
+    const saved = await prisma.studentVerification.findUniqueOrThrow({
+      where: { id: reviewPath },
+    });
+    expect(saved).toMatchObject({
+      validFrom: new Date(correctedStart),
+      validUntil: new Date(correctedEnd),
+      ...certificateRenewalDates(new Date(correctedEnd)),
+    });
+    expect(
+      await prisma.adminAuditLog.findFirst({
+        where: {
+          action: 'STUDENT_DOCUMENT_START_DATE_CORRECTED',
+          targetId: student.id,
+        },
+        select: { details: true },
+      }),
+    ).toEqual({
+      details: {
+        verificationId: reviewPath,
+        previousValidFrom: defaultDates.validFrom,
+        validFrom: correctedStart,
+      },
     });
     await request(app)
       .get(adminPath + '/renewals')
@@ -715,7 +861,7 @@ describeDatabase('Student verification decisions', () => {
       expect.objectContaining({
         id: reviewPath,
         coverage: expect.objectContaining({
-          validityStatus: 'EXPIRING_SOON',
+          validityStatus: 'NOT_YET_VALID',
           validUntil: correctedEnd,
         }),
       }),

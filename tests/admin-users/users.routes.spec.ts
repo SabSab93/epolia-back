@@ -831,6 +831,7 @@ describe('Users routes', () => {
         action: {
           in: [
             'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+            'STUDENT_DOCUMENT_START_DATE_CORRECTED',
             'STUDENT_DOCUMENT_DOWNLOADED',
           ],
         },

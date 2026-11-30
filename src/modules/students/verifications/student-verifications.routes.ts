@@ -15,7 +15,8 @@ import {
   UserRole,
   VerificationStatus,
 } from '@prisma/client';
-import { raw, Router, type Response } from 'express';
+import { raw, Router, type RequestHandler } from 'express';
+import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
@@ -60,15 +61,71 @@ const activeStudentVerification = {
   },
 } satisfies Prisma.StudentVerificationWhereInput;
 
+const reviewableVerificationSelect = {
+  id: true,
+  status: true,
+  scanStatus: true,
+  createdAt: true,
+  validFrom: true,
+  validUntil: true,
+  student: {
+    select: {
+      user: {
+        select: { profile: { select: { firstName: true, lastName: true } } },
+      },
+    },
+  },
+} satisfies Prisma.StudentVerificationSelect;
+
+function reviewableVerification() {
+  return {
+    ...activeStudentVerification,
+    status: VerificationStatus.PENDING,
+    scanStatus: StudentDocumentScanStatus.CLEAN,
+    validFrom: { not: null },
+    createdAt: { gt: new Date(Date.now() - studentDocumentReviewWindowMs) },
+    schoolDocumentStorageKey: { not: null },
+  } satisfies Prisma.StudentVerificationWhereInput;
+}
+
+function serializeReviewableVerification({
+  student,
+  validFrom,
+  validUntil,
+  ...verification
+}: Prisma.StudentVerificationGetPayload<{
+  select: typeof reviewableVerificationSelect;
+}>) {
+  const { profile } = student.user;
+  return {
+    ...verification,
+    firstName: profile?.firstName ?? null,
+    lastName: profile?.lastName ?? null,
+    validFrom: validFrom ? dateOnly(validFrom) : null,
+    validUntil: validUntil ? dateOnly(validUntil) : null,
+  };
+}
+
 const queueSize = 50;
 
-function requireAdmin(response: Response) {
+const requireStudentVerificationReviewer: RequestHandler = (
+  _request,
+  response,
+  next,
+) => {
   const admin = getAuthUser(response);
   if (!admin.roles.includes(UserRole.ADMIN)) {
     throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
   }
-  return admin;
-}
+  if (!config.studentVerificationReviewerIds.has(admin.id)) {
+    throw new AppError(
+      403,
+      'STUDENT_VERIFICATION_REVIEW_FORBIDDEN',
+      'Student verification reviewer access required',
+    );
+  }
+  next();
+};
 
 function readVerificationId(id: unknown) {
   if (typeof id !== 'string' || !uuidRegex.test(id)) {
@@ -110,10 +167,11 @@ async function prepareApprovedDates(
     validUntil: Date | null;
   },
   status: VerificationStatus,
-  correctedEnd?: Date,
+  corrections: { validFrom?: Date; validUntil?: Date },
 ) {
   if (status !== VerificationStatus.APPROVED) return undefined;
-  const validUntil = correctedEnd ?? original.validUntil;
+  const validFrom = corrections.validFrom ?? original.validFrom;
+  const validUntil = corrections.validUntil ?? original.validUntil;
   if (!original.validFrom || !validUntil) {
     throw new AppError(
       409,
@@ -121,7 +179,7 @@ async function prepareApprovedDates(
       'A dated certificate is required for approval',
     );
   }
-  if (validUntil < original.validFrom) {
+  if (!validFrom || validUntil < validFrom) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',
@@ -144,7 +202,7 @@ async function prepareApprovedDates(
       'Renewal must extend the approved end date',
     );
   }
-  return { validUntil, ...certificateRenewalDates(validUntil) };
+  return { validFrom, validUntil, ...certificateRenewalDates(validUntil) };
 }
 
 studentVerificationsRouter.post(
@@ -243,12 +301,20 @@ studentVerificationsRouter.get(
   },
 );
 
-studentVerificationsRouter.get(
+studentVerificationsRouter.use(
   '/admin/student-verifications',
   requireAuthAllowUnverified,
+  requireStudentVerificationReviewer,
+);
+
+studentVerificationsRouter.get(
+  '/admin/student-verifications',
   async (request, response) => {
-    requireAdmin(response);
-    const { status = VerificationStatus.PENDING, after } = request.query;
+    const {
+      status = VerificationStatus.PENDING,
+      after,
+      reviewable,
+    } = request.query;
     if (
       typeof status !== 'string' ||
       !Object.values(VerificationStatus).includes(status as VerificationStatus)
@@ -266,18 +332,35 @@ studentVerificationsRouter.get(
       throw new AppError(400, 'VALIDATION_ERROR', 'Page cursor is invalid');
     }
 
+    const page = {
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      take: queueSize + 1,
+    } satisfies Prisma.StudentVerificationFindManyArgs;
+    response.set('Cache-Control', 'private, no-store');
+    if (reviewable === 'true') {
+      const rows = await prisma.studentVerification.findMany({
+        ...page,
+        where: reviewableVerification(),
+        select: reviewableVerificationSelect,
+      });
+      response.json({
+        items: rows.slice(0, queueSize).map(serializeReviewableVerification),
+        nextCursor: rows.length > queueSize ? rows[queueSize - 1].id : null,
+      });
+      return;
+    }
+
     const rows = await prisma.studentVerification.findMany({
+      ...page,
       where: {
         ...activeStudentVerification,
         status: status as VerificationStatus,
       },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
-      take: queueSize + 1,
       select: adminVerificationSelect,
     });
     const items = rows.slice(0, queueSize);
-    response.set('Cache-Control', 'private, no-store').json({
+    response.json({
       items: items.map(serializeCertificateDates),
       nextCursor: rows.length > queueSize ? items[queueSize - 1].id : null,
     });
@@ -286,9 +369,7 @@ studentVerificationsRouter.get(
 
 studentVerificationsRouter.get(
   '/admin/student-verifications/renewals',
-  requireAuthAllowUnverified,
   async (request, response) => {
-    requireAdmin(response);
     const after = request.query.after;
     if (
       after !== undefined &&
@@ -337,9 +418,8 @@ studentVerificationsRouter.get(
 
 studentVerificationsRouter.get(
   '/admin/student-verifications/:id/document',
-  requireAuthAllowUnverified,
   async (request, response) => {
-    const admin = requireAdmin(response);
+    const admin = getAuthUser(response);
     const id = readVerificationId(request.params.id);
     const verification = await prisma.studentVerification.findUnique({
       where: downloadableVerification(id),
@@ -396,37 +476,49 @@ studentVerificationsRouter.get(
 
 studentVerificationsRouter.get(
   '/admin/student-verifications/:id',
-  requireAuthAllowUnverified,
   async (request, response) => {
-    requireAdmin(response);
     const id = readVerificationId(request.params.id);
+    response.set('Cache-Control', 'private, no-store');
+    if (request.query.reviewable === 'true') {
+      const verification = await prisma.studentVerification.findUnique({
+        where: { id, ...reviewableVerification() },
+        select: reviewableVerificationSelect,
+      });
+      if (!verification) throw verificationNotFound();
+      response.json(serializeReviewableVerification(verification));
+      return;
+    }
     const verification = await prisma.studentVerification.findUnique({
       where: { id, ...activeStudentVerification },
       select: adminVerificationSelect,
     });
     if (!verification) throw verificationNotFound();
-    response
-      .set('Cache-Control', 'private, no-store')
-      .json(serializeCertificateDates(verification));
+    response.json(serializeCertificateDates(verification));
   },
 );
 
 studentVerificationsRouter.patch(
   '/admin/student-verifications/:id/review',
-  requireAuthAllowUnverified,
   async (request, response) => {
-    const admin = requireAdmin(response);
+    const admin = getAuthUser(response);
     const id = readVerificationId(request.params.id);
     const review = readStudentVerificationReview(request.body);
+    const correctedStart =
+      request.body.validFrom === undefined
+        ? undefined
+        : readCertificateDate(request.body.validFrom, 'validFrom');
     const correctedEnd =
       request.body.validUntil === undefined
         ? undefined
         : readCertificateDate(request.body.validUntil, 'validUntil');
-    if (correctedEnd && review.status !== VerificationStatus.APPROVED) {
+    if (
+      (correctedStart || correctedEnd) &&
+      review.status !== VerificationStatus.APPROVED
+    ) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
-        'Only an approval can correct the end date',
+        'Only an approval can correct validity dates',
       );
     }
 
@@ -478,12 +570,10 @@ studentVerificationsRouter.patch(
       }
       const dates =
         original.status === VerificationStatus.PENDING
-          ? await prepareApprovedDates(
-              tx,
-              original,
-              review.status,
-              correctedEnd,
-            )
+          ? await prepareApprovedDates(tx, original, review.status, {
+              validFrom: correctedStart,
+              validUntil: correctedEnd,
+            })
           : undefined;
       const approval = review.status === VerificationStatus.APPROVED;
       if (
@@ -509,10 +599,9 @@ studentVerificationsRouter.patch(
       });
       if (updated) {
         const { schoolDocumentStorageKey, ...decision } = updated;
-        if (dates && original.validFrom) {
+        if (dates) {
           const today = parisDate(reviewedAt);
-          const replacedOn =
-            original.validFrom > today ? original.validFrom : today;
+          const replacedOn = dates.validFrom > today ? dates.validFrom : today;
           await tx.studentVerification.updateMany({
             where: {
               studentId: updated.studentId,
@@ -522,6 +611,22 @@ studentVerificationsRouter.patch(
             },
             data: { replacedOn },
           });
+          if (
+            original.validFrom &&
+            dates.validFrom.getTime() !== original.validFrom.getTime()
+          ) {
+            await logAdminAction(
+              tx,
+              admin.id,
+              'STUDENT_DOCUMENT_START_DATE_CORRECTED',
+              updated.studentId,
+              {
+                verificationId: id,
+                previousValidFrom: dateOnly(original.validFrom),
+                validFrom: dateOnly(dates.validFrom),
+              },
+            );
+          }
           if (
             correctedEnd &&
             correctedEnd.getTime() !== original.validUntil?.getTime()

@@ -23,6 +23,9 @@ const ownVerification = { $ref: '#/components/schemas/StudentVerification' };
 const adminVerification = {
   $ref: '#/components/schemas/AdminStudentVerification',
 };
+const reviewableVerification = {
+  $ref: '#/components/schemas/ReviewableStudentVerification',
+};
 const security = [{ bearerAuth: [] }];
 const tags = ['StudentVerification'];
 const verificationId = {
@@ -31,10 +34,21 @@ const verificationId = {
   required: true,
   schema: uuidSchema,
 };
+const reviewableQuery = {
+  name: 'reviewable',
+  in: 'query',
+  schema: { type: 'boolean', default: false },
+  description:
+    'When true, return only treatable requests with the student’s first and last names.',
+};
 const binaryDocument = { schema: { type: 'string', format: 'binary' } };
 const authenticationErrors = {
   401: { description: 'Authentication required' },
   403: { description: 'Required role or active account missing' },
+};
+const reviewerErrors = {
+  ...authenticationErrors,
+  403: { description: 'Active admin account on the reviewer list required' },
 };
 
 export const studentVerificationSchemas = {
@@ -113,6 +127,29 @@ export const studentVerificationSchemas = {
         },
       },
     ],
+  },
+  ReviewableStudentVerification: {
+    type: 'object',
+    required: [
+      'id',
+      'status',
+      'scanStatus',
+      'createdAt',
+      'validFrom',
+      'validUntil',
+      'firstName',
+      'lastName',
+    ],
+    properties: {
+      id: uuidSchema,
+      status: { type: 'string', enum: ['PENDING'] },
+      scanStatus: { type: 'string', enum: ['CLEAN'] },
+      createdAt: dateSchema,
+      validFrom: civilDate,
+      validUntil: optionalDate,
+      firstName: { type: 'string', nullable: true },
+      lastName: { type: 'string', nullable: true },
+    },
   },
 };
 
@@ -212,7 +249,7 @@ export const studentVerificationPaths = {
   },
   '/api/admin/student-verifications/renewals': {
     get: {
-      summary: 'List student certificates due for renewal (ADMIN)',
+      summary: 'List student certificates due for renewal (reviewer)',
       tags,
       security,
       parameters: [{ name: 'after', in: 'query', schema: uuidSchema }],
@@ -247,13 +284,13 @@ export const studentVerificationPaths = {
           },
         },
         400: { description: 'Invalid cursor' },
-        ...authenticationErrors,
+        ...reviewerErrors,
       },
     },
   },
   '/api/admin/student-verifications': {
     get: {
-      summary: 'List student verification requests (ADMIN)',
+      summary: 'List student verification requests (reviewer)',
       tags,
       security,
       parameters: [
@@ -261,7 +298,9 @@ export const studentVerificationPaths = {
           name: 'status',
           in: 'query',
           schema: { ...statusSchema, default: 'PENDING' },
+          description: 'Ignored when reviewable is true.',
         },
+        reviewableQuery,
         { name: 'after', in: 'query', schema: uuidSchema },
       ],
       responses: {
@@ -273,7 +312,12 @@ export const studentVerificationPaths = {
                 type: 'object',
                 required: ['items', 'nextCursor'],
                 properties: {
-                  items: { type: 'array', items: adminVerification },
+                  items: {
+                    type: 'array',
+                    items: {
+                      oneOf: [adminVerification, reviewableVerification],
+                    },
+                  },
                   nextCursor: { ...uuidSchema, nullable: true },
                 },
               },
@@ -281,30 +325,34 @@ export const studentVerificationPaths = {
           },
         },
         400: { description: 'Invalid status or cursor' },
-        ...authenticationErrors,
+        ...reviewerErrors,
       },
     },
   },
   '/api/admin/student-verifications/{id}': {
     get: {
-      summary: 'Read a verification request (ADMIN)',
+      summary: 'Read a verification request (reviewer)',
       tags,
       security,
-      parameters: [verificationId],
+      parameters: [verificationId, reviewableQuery],
       responses: {
         200: {
           description: 'Verification metadata',
-          content: { 'application/json': { schema: adminVerification } },
+          content: {
+            'application/json': {
+              schema: { oneOf: [adminVerification, reviewableVerification] },
+            },
+          },
         },
         400: { description: 'Invalid verification ID' },
-        ...authenticationErrors,
+        ...reviewerErrors,
         404: { description: 'Verification request not found' },
       },
     },
   },
   '/api/admin/student-verifications/{id}/review': {
     patch: {
-      summary: 'Decide a pending verification request (ADMIN)',
+      summary: 'Decide a pending verification request (reviewer)',
       description: 'Approval does not publish the student profile.',
       tags,
       security,
@@ -320,6 +368,10 @@ export const studentVerificationPaths = {
                   required: ['status'],
                   properties: {
                     status: { type: 'string', enum: ['APPROVED'] },
+                    validFrom: {
+                      ...civilDate,
+                      description: 'Optional start date correction',
+                    },
                     validUntil: {
                       ...civilDate,
                       description: 'Optional end date correction',
@@ -330,7 +382,12 @@ export const studentVerificationPaths = {
                 {
                   type: 'object',
                   required: ['status', 'rejectionReason'],
-                  not: { required: ['validUntil'] },
+                  not: {
+                    anyOf: [
+                      { required: ['validFrom'] },
+                      { required: ['validUntil'] },
+                    ],
+                  },
                   properties: {
                     status: { type: 'string', enum: ['REJECTED'] },
                     rejectionReason,
@@ -347,7 +404,7 @@ export const studentVerificationPaths = {
           content: { 'application/json': { schema: adminVerification } },
         },
         400: { description: 'Invalid ID, status or refusal reason' },
-        ...authenticationErrors,
+        ...reviewerErrors,
         404: { description: 'Verification request not found' },
         409: {
           description:
@@ -358,7 +415,7 @@ export const studentVerificationPaths = {
   },
   '/api/admin/student-verifications/{id}/document': {
     get: {
-      summary: 'Download a pending school document (ADMIN)',
+      summary: 'Download a pending school document (reviewer)',
       description:
         'The API retrieves the private object only after a favorable antivirus result.',
       tags,
@@ -370,7 +427,7 @@ export const studentVerificationPaths = {
           content: { 'application/octet-stream': binaryDocument },
         },
         400: { description: 'Invalid verification ID' },
-        ...authenticationErrors,
+        ...reviewerErrors,
         404: { description: 'Pending document not found' },
         503: { description: 'Private storage unavailable' },
       },

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { uuidRegex } from '@/validation/input-formats';
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
@@ -99,6 +100,20 @@ if (
   );
 }
 
+function readStudentVerificationReviewerIds(value: string | undefined) {
+  const ids =
+    value
+      ?.split(',')
+      .map((id) => id.trim().toLowerCase())
+      .filter(Boolean) ?? [];
+  if (ids.some((id) => !uuidRegex.test(id))) {
+    throw new Error(
+      'STUDENT_VERIFICATION_REVIEWER_IDS must contain only user UUIDs',
+    );
+  }
+  return new Set(ids);
+}
+
 export const config = {
   nodeEnv,
   port: Number(process.env.PORT) || 3000,
@@ -115,5 +130,8 @@ export const config = {
   supabaseStorageUrl: process.env.SUPABASE_STORAGE_URL?.trim(),
   supabaseStorageSecret: process.env.SUPABASE_STORAGE_SECRET?.trim(),
   studentVerificationBucket: process.env.STUDENT_VERIFICATION_BUCKET?.trim(),
+  studentVerificationReviewerIds: readStudentVerificationReviewerIds(
+    process.env.STUDENT_VERIFICATION_REVIEWER_IDS,
+  ),
   clamavPort: process.env.CLAMAV_PORT?.trim(),
 };

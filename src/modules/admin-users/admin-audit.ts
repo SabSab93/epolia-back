@@ -9,6 +9,7 @@ type AdminAction =
   | 'USER_ANONYMIZED'
   | 'USER_VIEWED'
   | 'STUDENT_DOCUMENT_END_DATE_CORRECTED'
+  | 'STUDENT_DOCUMENT_START_DATE_CORRECTED'
   | 'STUDENT_DOCUMENT_DOWNLOADED';
 
 // One line per admin action. A change is logged in the same transaction as
@@ -44,6 +45,7 @@ export function deleteStudentVerificationAuditLogs(
       action: {
         in: [
           'STUDENT_DOCUMENT_END_DATE_CORRECTED',
+          'STUDENT_DOCUMENT_START_DATE_CORRECTED',
           'STUDENT_DOCUMENT_DOWNLOADED',
         ],
       },
