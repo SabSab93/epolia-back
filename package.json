@@ -32,11 +32,11 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "prisma": "7.10.1",
-    "resend": "^6.39.0",
+    "resend": "^6.41.0",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
+    "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.2.4",
     "@eslint/js": "^10.0.1",
     "@types/compression": "^1.8.1",
@@ -47,8 +47,8 @@
     "@types/node": "^22.20.7",
     "@types/supertest": "^7.2.1",
     "@types/swagger-ui-express": "^4.1.8",
-    "eslint": "^10.15.0",
-    "eslint-config-prettier": "^10.0.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
     "globals": "^17.14.0",
     "husky": "^9.1.7",
@@ -57,10 +57,10 @@
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
-    "tsc-alias": "^1.9.10",
+    "tsc-alias": "^1.9.12",
     "tsconfig-paths": "^4.2.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.73.0",
+    "typescript-eslint": "^8.74.0",
     "typescript-native": "npm:typescript@^7.0.2"
   },
   "jest": {
