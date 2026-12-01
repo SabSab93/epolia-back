@@ -1,5 +1,5 @@
 # Step 1: compile with every dependency (TypeScript, build tools).
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ COPY . .
 RUN npm run build
 
 # Step 2: the image that runs, with production dependencies only.
-FROM node:22-alpine
+FROM node:25-alpine
 
 WORKDIR /app
 ENV NODE_ENV=production
