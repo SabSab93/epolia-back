@@ -12,6 +12,15 @@ updates:
       prefix: chore
       include: scope
     groups:
+      # ESLint and its plugins depend on each other: they always arrive
+      # together, majors included, in one PR.
+      eslint:
+        patterns:
+          - eslint
+          - '@eslint/*'
+          - 'eslint-*'
+          - typescript-eslint
+          - prettier
       minor-and-patch:
         update-types: [minor, patch]
 
