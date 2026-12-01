@@ -22,6 +22,16 @@ export const maxLength = {
 
 export const maxEducationsPerStudent = 20;
 
+// Longest period listed at once: the app shows the current week and the next
+// three, so 31 days is enough.
+export const maxAvailabilityRangeDays = 31;
+
+// Enough for about 7 slots a day over the four weeks shown in the app.
+export const maxUpcomingAvailabilitiesPerStudent = 200;
+
+// A slot is entered for one day in the app.
+export const maxAvailabilityHours = 24;
+
 // Digits with an optional leading +, and spaces, dots or dashes between them.
 const phoneRegex = /^\+?[0-9][0-9 .-]{4,18}[0-9]$/;
 

@@ -18,6 +18,7 @@ import { educationDirectoryRouter } from '@/modules/catalog/education-directory.
 import { domainsRouter } from '@/modules/catalog/domains.routes';
 import { emailVerificationRouter } from '@/modules/auth/email/email-verification.routes';
 import { studyFieldsRouter } from '@/modules/catalog/study-fields.routes';
+import { studentAvailabilitiesRouter } from '@/modules/students/availabilities/student-availabilities.routes';
 import { studentEducationsRouter } from '@/modules/students/educations/student-educations.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
 import { studentServiceChoicesRouter } from '@/modules/students/service-choices/student-service-choices.routes';
@@ -77,6 +78,7 @@ app.use('/api', domainsRouter);
 app.use('/api', educationDirectoryRouter);
 app.use('/api', emailVerificationRouter);
 app.use('/api', studyFieldsRouter);
+app.use('/api', studentAvailabilitiesRouter);
 app.use('/api', studentEducationsRouter);
 app.use('/api', studentProfilesRouter);
 app.use('/api', studentServiceChoicesRouter);
