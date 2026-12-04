@@ -194,6 +194,88 @@ export const studentsPaths = {
       },
     },
   },
+  '/api/student-profiles/me/publish': {
+    post: {
+      summary: 'Publish the authenticated student profile',
+      description:
+        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, domain, at least one service allowed by a current education, and a valid school certificate. Publishing again changes nothing.',
+      tags: ['StudentProfile'],
+      security: [{ bearerAuth: [] }],
+      responses: {
+        200: {
+          description: 'Profile published',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+            },
+          },
+        },
+        401: { description: 'Authentication required' },
+        403: {
+          description:
+            'Student role or confirmed e-mail required, or PROFILE_SUSPENDED',
+        },
+        404: { description: 'Student profile not found' },
+        409: {
+          description:
+            'PROFILE_NOT_PUBLISHABLE: missing lists what to complete',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  status: { type: 'integer', example: 409 },
+                  code: { type: 'string', example: 'PROFILE_NOT_PUBLISHABLE' },
+                  message: { type: 'string' },
+                  missing: {
+                    type: 'array',
+                    items: {
+                      type: 'string',
+                      enum: [
+                        'firstName',
+                        'lastName',
+                        'city',
+                        'travelRadiusKm',
+                        'description',
+                        'domain',
+                        'specialty',
+                        'specialtyEligibility',
+                        'verification',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  '/api/student-profiles/me/unpublish': {
+    post: {
+      summary: 'Take the authenticated student profile back to draft',
+      description: 'The profile is no longer public. A draft stays a draft.',
+      tags: ['StudentProfile'],
+      security: [{ bearerAuth: [] }],
+      responses: {
+        200: {
+          description: 'Profile back to draft',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+            },
+          },
+        },
+        401: { description: 'Authentication required' },
+        403: {
+          description:
+            'Student role or confirmed e-mail required, or PROFILE_SUSPENDED',
+        },
+        404: { description: 'Student profile not found' },
+      },
+    },
+  },
   '/api/users/{userId}/student-profile': {
     get: {
       summary: 'Get a student profile by user id',
@@ -211,7 +293,7 @@ export const studentsPaths = {
         400: { description: 'Invalid userId' },
         404: {
           description:
-            'Profile absent, owner inactive, not visible, unverified or with ineligible specialties',
+            'Profile absent, not published, owner inactive or minor, or no longer meeting the publication requirements',
         },
       },
     },

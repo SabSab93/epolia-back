@@ -1,19 +1,19 @@
-import { AccountStatus, Prisma, ProfileStatus, UserRole } from '@prisma/client';
+import { AccountStatus, Prisma, ProfileStatus } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { isAdult } from '@/modules/auth/age';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
 import {
-  eligibleSpecialtyWhere,
-  getStudentProfile,
+  requireAuth,
+  requireAuthAllowUnverified,
+} from '@/modules/auth/auth.middleware';
+import {
   lockStudentProfile,
   removeIneligibleSpecialties,
 } from '@/modules/students/eligibility';
-import { requireStudent } from '@/modules/students/require-student';
 import {
-  certificateCoverage,
-  readCertificateContext,
-} from '@/modules/students/verifications/student-verification-validity';
+  findPublicationGaps,
+  getPublicStudentProfile,
+} from '@/modules/students/publication';
+import { requireStudent } from '@/modules/students/require-student';
 import { prisma } from '@/prisma/client';
 import { uuidRegex, cleanOptionalText } from '@/validation/input-formats';
 import { assertMaxLength, maxLength } from '@/validation/input-limits';
@@ -36,7 +36,7 @@ function cleanProfileStatus(value: unknown) {
     throw new AppError(
       403,
       'PROFILE_PUBLICATION_NOT_AVAILABLE',
-      'Publication requires verified educations and a dedicated publication review',
+      'Publish with POST /api/student-profiles/me/publish',
     );
   }
 
@@ -50,6 +50,14 @@ function cleanProfileStatus(value: unknown) {
   }
 
   return value as ProfileStatus;
+}
+
+function suspendedProfile() {
+  return new AppError(
+    403,
+    'PROFILE_SUSPENDED',
+    'A suspended profile can only be reinstated by moderation',
+  );
 }
 
 function cleanDomainId(value: unknown) {
@@ -185,53 +193,10 @@ studentProfilesRouter.get(
     // makes the reads below see the same moment, without locking.
     const profile = await prisma.$transaction(
       async (tx) => {
-        const profile = await getStudentProfile(tx, request.params.userId);
-
-        const owner = await tx.user.findUnique({
-          where: {
-            id: profile.userId,
-            roles: { some: { role: UserRole.STUDENT } },
-          },
-          select: { status: true, birthDate: true },
-        });
-        if (
-          profile.status !== ProfileStatus.VISIBLE ||
-          !profile.domainId ||
-          owner?.status !== AccountStatus.ACTIVE ||
-          !isAdult(owner.birthDate)
-        ) {
-          throw new AppError(
-            404,
-            'STUDENT_PROFILE_NOT_FOUND',
-            'Student profile not found',
-          );
-        }
-
-        const now = new Date();
-        const { newest, approved } = await readCertificateContext(
+        const profile = await getPublicStudentProfile(
           tx,
-          profile.userId,
-          now,
+          request.params.userId,
         );
-        const invalidSpecialties = await tx.studentSpecialty.count({
-          where: {
-            studentId: profile.userId,
-            specialty: {
-              NOT: eligibleSpecialtyWhere(profile.userId, profile.domainId),
-            },
-          },
-        });
-
-        if (
-          !certificateCoverage(approved, newest, now).allowsPublicProfile ||
-          invalidSpecialties > 0
-        ) {
-          throw new AppError(
-            404,
-            'STUDENT_PROFILE_NOT_FOUND',
-            'Student profile not found',
-          );
-        }
 
         return {
           userId: profile.userId,
@@ -248,6 +213,65 @@ studentProfilesRouter.get(
     );
 
     response.set('Cache-Control', 'no-store').status(200).json(profile);
+  },
+);
+
+// Publishing is a deliberate action of the student. It never happens on its
+// own, not even when an administrator approves the school certificate.
+studentProfilesRouter.post(
+  '/student-profiles/me/publish',
+  requireAuth,
+  async (_request, response) => {
+    const authUser = requireStudent(response);
+
+    const profile = await prisma.$transaction(async (tx) => {
+      const existingProfile = await lockStudentProfile(tx, authUser.id);
+      if (existingProfile.status === ProfileStatus.SUSPENDED) {
+        throw suspendedProfile();
+      }
+      const missing = await findPublicationGaps(tx, existingProfile);
+      if (missing.length > 0) {
+        throw new AppError(
+          409,
+          'PROFILE_NOT_PUBLISHABLE',
+          'The profile is not complete enough to be published',
+          { missing },
+        );
+      }
+      return tx.studentProfile.update({
+        where: { userId: authUser.id },
+        data: { status: ProfileStatus.VISIBLE },
+      });
+    });
+
+    response
+      .set('Cache-Control', 'private, no-store')
+      .status(200)
+      .json(profile);
+  },
+);
+
+studentProfilesRouter.post(
+  '/student-profiles/me/unpublish',
+  requireAuth,
+  async (_request, response) => {
+    const authUser = requireStudent(response);
+
+    const profile = await prisma.$transaction(async (tx) => {
+      const existingProfile = await lockStudentProfile(tx, authUser.id);
+      if (existingProfile.status === ProfileStatus.SUSPENDED) {
+        throw suspendedProfile();
+      }
+      return tx.studentProfile.update({
+        where: { userId: authUser.id },
+        data: { status: ProfileStatus.DRAFT },
+      });
+    });
+
+    response
+      .set('Cache-Control', 'private, no-store')
+      .status(200)
+      .json(profile);
   },
 );
 
@@ -296,11 +320,7 @@ studentProfilesRouter.patch(
           existingProfile.status === ProfileStatus.SUSPENDED &&
           status !== undefined
         ) {
-          throw new AppError(
-            403,
-            'PROFILE_SUSPENDED',
-            'A suspended profile can only be reinstated by moderation',
-          );
+          throw suspendedProfile();
         }
         const domainChanged =
           domainId !== undefined && domainId !== existingProfile.domainId;
