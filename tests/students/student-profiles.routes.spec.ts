@@ -322,6 +322,7 @@ describe('Student profile routes', () => {
       userId: userMock.id,
       title: 'Developpeuse web',
       travelRadiusKm: 8,
+      missing: [],
     });
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(prismaMock.studentProfile.findUnique).toHaveBeenCalledWith({
@@ -776,6 +777,54 @@ describe('Student profile routes', () => {
 
       expect(response.status).toBe(403);
       expect(response.body.code).toBe('PROFILE_SUSPENDED');
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+
+    it('tells the owner what keeps a published profile hidden', async () => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue({
+        ...profileMock,
+        description: null,
+      });
+
+      const response = await request(createTestApp())
+        .get('/api/student-profiles/me')
+        .set('Authorization', `Bearer ${createAccessToken()}`);
+
+      expect(response.body).toMatchObject({
+        status: ProfileStatus.VISIBLE,
+        missing: ['description'],
+      });
+    });
+
+    it.each([
+      ['publish', ProfileStatus.VISIBLE, publish],
+      ['unpublish', ProfileStatus.DRAFT, unpublish],
+    ])(
+      'does not write when %s finds the status already set',
+      async (_action, status, call) => {
+        prismaMock.studentProfile.findUnique.mockResolvedValue({
+          ...profileMock,
+          status,
+        });
+
+        const response = await call();
+
+        expect(response.status).toBe(200);
+        expect(response.body.status).toBe(status);
+        expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['publish', publish],
+      ['unpublish', unpublish],
+    ])('answers 404 to %s without a student profile', async (_action, call) => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue(null);
+
+      const response = await call();
+
+      expect(response.status).toBe(404);
+      expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
       expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
     });
 

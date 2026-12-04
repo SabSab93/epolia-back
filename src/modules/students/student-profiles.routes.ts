@@ -174,10 +174,14 @@ studentProfilesRouter.get(
       );
     }
 
+    // What still keeps the profile from being public. A published profile
+    // with missing items stays VISIBLE but is hidden until they are fixed.
+    const missing = await findPublicationGaps(prisma, profile);
+
     response
       .set('Cache-Control', 'private, no-store')
       .status(200)
-      .json(profile);
+      .json({ ...profile, missing });
   },
 );
 
@@ -216,8 +220,10 @@ studentProfilesRouter.get(
   },
 );
 
-// Publishing is a deliberate action of the student. It never happens on its
-// own, not even when an administrator approves the school certificate.
+// The first publication is a deliberate action of the student: approving the
+// school certificate does not publish a draft. A published profile that loses
+// a requirement later stays VISIBLE but hidden, and is public again once the
+// requirement is met (a renewed certificate, for instance).
 studentProfilesRouter.post(
   '/student-profiles/me/publish',
   requireAuth,
@@ -228,6 +234,11 @@ studentProfilesRouter.post(
       const existingProfile = await lockStudentProfile(tx, authUser.id);
       if (existingProfile.status === ProfileStatus.SUSPENDED) {
         throw suspendedProfile();
+      }
+      if (existingProfile.status === ProfileStatus.VISIBLE) {
+        // Nothing to change, so updatedAt is not touched. A missing
+        // requirement is reported by GET /student-profiles/me.
+        return existingProfile;
       }
       const missing = await findPublicationGaps(tx, existingProfile);
       if (missing.length > 0) {
@@ -261,6 +272,9 @@ studentProfilesRouter.post(
       const existingProfile = await lockStudentProfile(tx, authUser.id);
       if (existingProfile.status === ProfileStatus.SUSPENDED) {
         throw suspendedProfile();
+      }
+      if (existingProfile.status === ProfileStatus.DRAFT) {
+        return existingProfile;
       }
       return tx.studentProfile.update({
         where: { userId: authUser.id },

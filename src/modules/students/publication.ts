@@ -87,8 +87,9 @@ export async function getPublicStudentProfile(
     throw notFound;
   }
 
-  // A published profile can lose a condition later (certificate expired,
-  // education ended, text cleared): it is then hidden until fixed.
+  // A published profile can lose a requirement later (certificate expired,
+  // education ended, text cleared): it is then hidden until it is met again.
+  // Its owner sees what is missing with GET /student-profiles/me.
   if ((await findPublicationGaps(tx, profile)).length > 0) throw notFound;
 
   return profile;

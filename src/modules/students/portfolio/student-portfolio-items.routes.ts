@@ -173,7 +173,8 @@ studentPortfolioItemsRouter.get(
 
 // Public read, like the profile it belongs to: visitors browse students before
 // signing up. It only reads (no lock) and only shows the items the student
-// left visible, on a profile that is public.
+// left visible, on a profile that is public. No pagination: a student has at
+// most maxPortfolioItemsPerStudent items.
 studentPortfolioItemsRouter.get(
   '/users/:userId/student-portfolio-items',
   async (request, response) => {

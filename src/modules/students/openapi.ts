@@ -1,5 +1,23 @@
 import { maxLength } from '@/validation/input-limits';
 
+const publicationGaps = {
+  type: 'array',
+  items: {
+    type: 'string',
+    enum: [
+      'firstName',
+      'lastName',
+      'city',
+      'travelRadiusKm',
+      'description',
+      'domain',
+      'specialty',
+      'specialtyEligibility',
+      'verification',
+    ],
+  },
+};
+
 export const studentsPaths = {
   '/api/admin/student-specialty-suggestions': {
     get: {
@@ -145,6 +163,8 @@ export const studentsPaths = {
   '/api/student-profiles/me': {
     get: {
       summary: 'Get the authenticated student profile',
+      description:
+        'missing lists what keeps the profile from being public (same values as the 409 of POST /api/student-profiles/me/publish). A VISIBLE profile with missing items is hidden until they are fixed.',
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       responses: {
@@ -152,7 +172,16 @@ export const studentsPaths = {
           description: 'Authenticated student profile found.',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/OwnStudentProfile' },
+              schema: {
+                allOf: [
+                  { $ref: '#/components/schemas/OwnStudentProfile' },
+                  {
+                    type: 'object',
+                    required: ['missing'],
+                    properties: { missing: publicationGaps },
+                  },
+                ],
+              },
             },
           },
         },
@@ -198,7 +227,7 @@ export const studentsPaths = {
     post: {
       summary: 'Publish the authenticated student profile',
       description:
-        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, domain, at least one service allowed by a current education, and a valid school certificate. Publishing again changes nothing.',
+        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, domain, at least one service allowed by a current education, and a valid school certificate. A profile that loses one later stays VISIBLE but is hidden until it is met again. Publishing a VISIBLE profile changes nothing.',
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       responses: {
@@ -227,23 +256,7 @@ export const studentsPaths = {
                   status: { type: 'integer', example: 409 },
                   code: { type: 'string', example: 'PROFILE_NOT_PUBLISHABLE' },
                   message: { type: 'string' },
-                  missing: {
-                    type: 'array',
-                    items: {
-                      type: 'string',
-                      enum: [
-                        'firstName',
-                        'lastName',
-                        'city',
-                        'travelRadiusKm',
-                        'description',
-                        'domain',
-                        'specialty',
-                        'specialtyEligibility',
-                        'verification',
-                      ],
-                    },
-                  },
+                  missing: publicationGaps,
                 },
               },
             },
