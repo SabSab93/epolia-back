@@ -415,12 +415,28 @@ model StudentPortfolioItem {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  student   StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
-  specialty Specialty      @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  student   StudentProfile         @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  specialty Specialty              @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  steps     StudentPortfolioStep[]
 
   @@index([studentId])
   @@index([specialtyId])
   @@map("student_portfolio_items")
+}
+
+// "How the student proceeded": ordered steps of a portfolio item. In content,
+// each line is shown as a bullet point.
+model StudentPortfolioStep {
+  id              String @id @default(uuid()) @db.Uuid
+  portfolioItemId String @map("portfolio_item_id") @db.Uuid
+  position        Int
+  title           String
+  content         String
+
+  portfolioItem StudentPortfolioItem @relation(fields: [portfolioItemId], references: [id], onDelete: Cascade)
+
+  @@unique([portfolioItemId, position])
+  @@map("student_portfolio_steps")
 }
 
 model StudentAvailability {
