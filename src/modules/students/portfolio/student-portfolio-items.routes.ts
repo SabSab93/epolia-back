@@ -6,6 +6,7 @@ import {
   getStudentProfile,
   lockStudentProfile,
 } from '@/modules/students/eligibility';
+import { getPublicStudentProfile } from '@/modules/students/publication';
 import { requireStudent } from '@/modules/students/require-student';
 import { prisma } from '@/prisma/client';
 import { cleanOptionalText, uuidRegex } from '@/validation/input-formats';
@@ -30,6 +31,16 @@ const portfolioItemSelect = {
   },
   createdAt: true,
   updatedAt: true,
+} satisfies Prisma.StudentPortfolioItemSelect;
+
+// What others see: no visibility flag, no update date.
+const publicPortfolioItemSelect = {
+  id: true,
+  title: true,
+  description: true,
+  specialty: portfolioItemSelect.specialty,
+  steps: portfolioItemSelect.steps,
+  createdAt: true,
 } satisfies Prisma.StudentPortfolioItemSelect;
 
 function invalid(message: string) {
@@ -157,6 +168,32 @@ studentPortfolioItemsRouter.get(
     });
 
     response.status(200).json(items);
+  },
+);
+
+// Public read, like the profile it belongs to: visitors browse students before
+// signing up. It only reads (no lock) and only shows the items the student
+// left visible, on a profile that is public.
+studentPortfolioItemsRouter.get(
+  '/users/:userId/student-portfolio-items',
+  async (request, response) => {
+    const studentId = request.params.userId;
+    if (!uuidRegex.test(studentId)) throw invalid('userId is invalid');
+
+    // RepeatableRead: the visibility check and the items see the same moment.
+    const items = await prisma.$transaction(
+      async (tx) => {
+        await getPublicStudentProfile(tx, studentId);
+        return tx.studentPortfolioItem.findMany({
+          where: { studentId, isVisible: true },
+          select: publicPortfolioItemSelect,
+          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    response.set('Cache-Control', 'no-store').status(200).json(items);
   },
 );
 

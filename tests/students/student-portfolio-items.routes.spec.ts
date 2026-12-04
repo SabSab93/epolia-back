@@ -1,11 +1,19 @@
-import { AccountStatus, UserRole } from '@prisma/client';
+import { AccountStatus, Prisma, UserRole } from '@prisma/client';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { config } from '@/config/env';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { prisma } from '@/prisma/client';
+import { AppError } from '@/errors/app-error';
+import { getPublicStudentProfile } from '@/modules/students/publication';
 import { studentPortfolioItemsRouter } from '@/modules/students/portfolio/student-portfolio-items.routes';
+
+// The visibility rule has its own tests (student profile routes).
+jest.mock('@/modules/students/publication', () => ({
+  getPublicStudentProfile: jest.fn(),
+}));
+const getPublicStudentProfileMock = getPublicStudentProfile as jest.Mock;
 
 jest.mock('@/prisma/client', () => ({
   prisma: {
@@ -462,6 +470,85 @@ describe('Student portfolio routes', () => {
     expect(response.status).toBe(404);
     expect(response.body.code).toBe('PORTFOLIO_ITEM_NOT_FOUND');
     expect(prismaMock.studentPortfolioStep.deleteMany).not.toHaveBeenCalled();
+  });
+
+  describe('public read', () => {
+    const publicPath = `/api/users/${studentId}/student-portfolio-items`;
+
+    it('lists only the visible items of a public profile, without auth', async () => {
+      getPublicStudentProfileMock.mockResolvedValue({ userId: studentId });
+      prismaMock.studentPortfolioItem.findMany.mockResolvedValue([
+        {
+          id: itemId,
+          title: item.title,
+          description: null,
+          specialty: item.specialty,
+          steps: [],
+          createdAt: item.createdAt,
+        },
+      ]);
+
+      const response = await request(app).get(publicPath);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([
+        {
+          id: itemId,
+          title: item.title,
+          description: null,
+          specialty: item.specialty,
+          steps: [],
+          createdAt: '2030-04-01T12:00:00.000Z',
+        },
+      ]);
+      expect(getPublicStudentProfileMock).toHaveBeenCalledWith(
+        prismaMock,
+        studentId,
+      );
+      expect(prismaMock.studentPortfolioItem.findMany).toHaveBeenCalledWith({
+        where: { studentId, isVisible: true },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          specialty: select.specialty,
+          steps: select.steps,
+          createdAt: true,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      });
+      // Public read: one consistent snapshot, no lock.
+      expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
+    });
+
+    it('answers 404 when the profile is not public', async () => {
+      getPublicStudentProfileMock.mockRejectedValue(
+        new AppError(
+          404,
+          'STUDENT_PROFILE_NOT_FOUND',
+          'Student profile not found',
+        ),
+      );
+
+      const response = await request(app).get(publicPath);
+
+      expect(response.status).toBe(404);
+      expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
+      expect(prismaMock.studentPortfolioItem.findMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a user identifier that is not a UUID', async () => {
+      const response = await request(app).get(
+        '/api/users/not-a-uuid/student-portfolio-items',
+      );
+
+      expect(response.status).toBe(400);
+      expect(getPublicStudentProfileMock).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects an identifier that is not a UUID', async () => {
