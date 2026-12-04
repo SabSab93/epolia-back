@@ -20,6 +20,7 @@ jest.mock('@/prisma/client', () => ({
       update: jest.fn(),
       deleteMany: jest.fn(),
     },
+    studentPortfolioStep: { deleteMany: jest.fn(), createMany: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   },
@@ -38,6 +39,7 @@ const prismaMock = prisma as unknown as {
     update: Mock;
     deleteMany: Mock;
   };
+  studentPortfolioStep: { deleteMany: Mock; createMany: Mock };
   $transaction: Mock;
   $queryRaw: Mock;
 };
@@ -51,6 +53,10 @@ const select = {
   description: true,
   isVisible: true,
   specialty: { select: { id: true, label: true } },
+  steps: {
+    select: { position: true, title: true, content: true },
+    orderBy: { position: 'asc' },
+  },
   createdAt: true,
   updatedAt: true,
 };
@@ -60,6 +66,7 @@ const item = {
   description: null,
   isVisible: true,
   specialty: { id: specialtyId, label: 'Diagnostic matériel' },
+  steps: [],
   createdAt: new Date('2030-04-01T12:00:00Z'),
   updatedAt: new Date('2030-04-01T12:00:00Z'),
 };
@@ -101,6 +108,11 @@ const add = (body: Record<string, unknown>) =>
 const change = (body: Record<string, unknown>, id = itemId) =>
   request(app)
     .patch(`/api/student-portfolio-items/${id}`)
+    .set('Authorization', token())
+    .send(body);
+const replaceSteps = (body: Record<string, unknown>) =>
+  request(app)
+    .put(`/api/student-portfolio-items/${itemId}/steps`)
     .set('Authorization', token())
     .send(body);
 
@@ -323,6 +335,106 @@ describe('Student portfolio routes', () => {
     expect(prismaMock.$queryRaw).toHaveBeenCalled();
   });
 
+  it('replaces the steps, numbered in the order sent', async () => {
+    prismaMock.studentPortfolioItem.findFirst.mockResolvedValue({ id: itemId });
+    prismaMock.studentPortfolioItem.update.mockResolvedValue(item);
+
+    const response = await replaceSteps({
+      steps: [
+        { title: ' Trouver la panne ', content: 'Test du disque\nDisque HS' },
+        { title: 'Remplacer la pièce', content: 'Pose d’un SSD', position: 9 },
+      ],
+    });
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.studentPortfolioItem.findFirst).toHaveBeenCalledWith({
+      where: { id: itemId, studentId },
+      select: { id: true },
+    });
+    expect(prismaMock.studentPortfolioStep.deleteMany).toHaveBeenCalledWith({
+      where: { portfolioItemId: itemId },
+    });
+    expect(prismaMock.studentPortfolioStep.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          position: 1,
+          title: 'Trouver la panne',
+          content: 'Test du disque\nDisque HS',
+          portfolioItemId: itemId,
+        },
+        {
+          position: 2,
+          title: 'Remplacer la pièce',
+          content: 'Pose d’un SSD',
+          portfolioItemId: itemId,
+        },
+      ],
+    });
+    expect(prismaMock.$queryRaw).toHaveBeenCalled();
+  });
+
+  it('removes every step with an empty list', async () => {
+    prismaMock.studentPortfolioItem.findFirst.mockResolvedValue({ id: itemId });
+    prismaMock.studentPortfolioItem.update.mockResolvedValue(item);
+
+    const response = await replaceSteps({ steps: [] });
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.studentPortfolioStep.deleteMany).toHaveBeenCalled();
+    expect(prismaMock.studentPortfolioStep.createMany).toHaveBeenCalledWith({
+      data: [],
+    });
+  });
+
+  it.each([
+    ['no list', {}],
+    ['a list that is not an array', { steps: 'Trouver la panne' }],
+    [
+      'more than 6 steps',
+      { steps: Array(7).fill({ title: 'Étape', content: 'Texte' }) },
+    ],
+    ['a step that is not an object', { steps: ['Trouver la panne'] }],
+    ['a step without title', { steps: [{ content: 'Texte' }] }],
+    ['a blank content', { steps: [{ title: 'Étape', content: '  ' }] }],
+    [
+      'a title over 60 characters',
+      { steps: [{ title: 'a'.repeat(61), content: 'Texte' }] },
+    ],
+    [
+      'a content over 500 characters',
+      { steps: [{ title: 'Étape', content: 'a'.repeat(501) }] },
+    ],
+  ])('rejects steps with %s', async (_case, body) => {
+    const response = await replaceSteps(body);
+
+    expect(response.status).toBe(400);
+    expect(prismaMock.studentPortfolioStep.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('names the step at fault in the error message', async () => {
+    const response = await replaceSteps({
+      steps: [
+        { title: 'Trouver la panne', content: 'Texte' },
+        { title: 'a'.repeat(61), content: 'Texte' },
+      ],
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toBe(
+      'steps[1].title must be at most 60 characters',
+    );
+  });
+
+  it('answers 404 when replacing the steps of another student item', async () => {
+    prismaMock.studentPortfolioItem.findFirst.mockResolvedValue(null);
+
+    const response = await replaceSteps({ steps: [] });
+
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe('PORTFOLIO_ITEM_NOT_FOUND');
+    expect(prismaMock.studentPortfolioStep.deleteMany).not.toHaveBeenCalled();
+  });
+
   it('rejects an identifier that is not a UUID', async () => {
     const response = await change({ isVisible: false }, 'not-a-uuid');
 
@@ -335,11 +447,15 @@ describe('Student portfolio routes', () => {
     ['post', '/api/student-portfolio-items/me'],
     ['patch', `/api/student-portfolio-items/${itemId}`],
     ['delete', `/api/student-portfolio-items/${itemId}`],
+    ['put', `/api/student-portfolio-items/${itemId}/steps`],
   ] as const)('%s %s', (method, path) => {
-    const body = { specialtyId, title: 'Réparation' };
+    const body = { specialtyId, title: 'Réparation', steps: [] };
 
     function expectNoPortfolioAccess() {
-      for (const query of Object.values(prismaMock.studentPortfolioItem)) {
+      for (const query of [
+        ...Object.values(prismaMock.studentPortfolioItem),
+        ...Object.values(prismaMock.studentPortfolioStep),
+      ]) {
         expect(query).not.toHaveBeenCalled();
       }
     }

@@ -53,7 +53,7 @@ describeDatabase('Student portfolio with PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
-  it('lets the owner add, hide, list and delete an item that another student cannot reach', async () => {
+  it('lets the owner add, hide, describe, list and delete an item that another student cannot reach', async () => {
     const specialty = await prisma.specialty.findFirstOrThrow({
       select: { id: true, label: true },
     });
@@ -73,6 +73,30 @@ describeDatabase('Student portfolio with PostgreSQL', () => {
       .set('Authorization', owner)
       .send({ isVisible: false });
     expect(hidden.body.isVisible).toBe(false);
+
+    const stepsPath = `${itemPath}/steps`;
+    const steps = [
+      { title: 'Trouver la panne', content: 'Test du disque' },
+      { title: 'Remplacer la pièce', content: 'Pose d’un SSD' },
+    ];
+    await request(app)
+      .put(stepsPath)
+      .set('Authorization', owner)
+      .send({ steps });
+    const reordered = await request(app)
+      .put(stepsPath)
+      .set('Authorization', owner)
+      .send({ steps: [steps[1], steps[0]] });
+    expect(reordered.status).toBe(200);
+    expect(reordered.body.steps).toEqual([
+      { position: 1, ...steps[1] },
+      { position: 2, ...steps[0] },
+    ]);
+    const othersSteps = await request(app)
+      .put(stepsPath)
+      .set('Authorization', other)
+      .send({ steps: [] });
+    expect(othersSteps.status).toBe(404);
 
     const owned = await request(app).get(ownPath).set('Authorization', owner);
     expect(owned.body).toEqual([
@@ -100,6 +124,12 @@ describeDatabase('Student portfolio with PostgreSQL', () => {
     expect(
       await prisma.studentPortfolioItem.count({
         where: { id: created.body.id },
+      }),
+    ).toBe(0);
+    // The steps go with the item.
+    expect(
+      await prisma.studentPortfolioStep.count({
+        where: { portfolioItemId: created.body.id },
       }),
     ).toBe(0);
   });

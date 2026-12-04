@@ -1,6 +1,7 @@
 import {
   maxLength,
   maxPortfolioItemsPerStudent,
+  maxStepsPerPortfolioItem,
 } from '@/validation/input-limits';
 
 const tags = ['StudentPortfolio'];
@@ -46,6 +47,24 @@ export const studentPortfolioSchemas = {
       },
     },
   },
+  StudentPortfolioStepInput: {
+    type: 'object',
+    required: ['title', 'content'],
+    properties: {
+      title: {
+        type: 'string',
+        maxLength: maxLength.portfolioStepTitle,
+        example: 'Trouver la panne',
+      },
+      content: {
+        type: 'string',
+        maxLength: maxLength.portfolioStepContent,
+        description: 'Each line is shown as a bullet point.',
+        example:
+          'Test du disque dur : il était en train de lâcher.\nRemplacement par un SSD.',
+      },
+    },
+  },
   StudentPortfolioItem: {
     type: 'object',
     required: [
@@ -54,6 +73,7 @@ export const studentPortfolioSchemas = {
       'description',
       'isVisible',
       'specialty',
+      'steps',
       'createdAt',
       'updatedAt',
     ],
@@ -68,6 +88,19 @@ export const studentPortfolioSchemas = {
         properties: {
           id: { type: 'string', format: 'uuid' },
           label: { type: 'string' },
+        },
+      },
+      steps: {
+        type: 'array',
+        description: 'Ordered by position, from 1.',
+        items: {
+          type: 'object',
+          required: ['position', 'title', 'content'],
+          properties: {
+            position: { type: 'integer', minimum: 1 },
+            title: { type: 'string' },
+            content: { type: 'string' },
+          },
         },
       },
       createdAt: { type: 'string', format: 'date-time' },
@@ -168,6 +201,48 @@ export const studentPortfolioPaths = {
       responses: {
         204: { description: 'Item removed' },
         400: { description: 'Invalid identifier' },
+        ...authenticationErrors,
+        404: { description: 'Owned portfolio item not found' },
+      },
+    },
+  },
+  '/api/student-portfolio-items/{portfolioItemId}/steps': {
+    parameters: [
+      {
+        name: 'portfolioItemId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      },
+    ],
+    put: {
+      summary: 'Replace the steps of an owned portfolio item',
+      description: `Sends the whole list: its order gives the positions. An empty list removes the steps. At most ${maxStepsPerPortfolioItem} steps.`,
+      tags,
+      security,
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['steps'],
+              properties: {
+                steps: {
+                  type: 'array',
+                  maxItems: maxStepsPerPortfolioItem,
+                  items: {
+                    $ref: '#/components/schemas/StudentPortfolioStepInput',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: savedItem,
+        400: { description: 'Invalid steps or identifier' },
         ...authenticationErrors,
         404: { description: 'Owned portfolio item not found' },
       },
