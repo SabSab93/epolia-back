@@ -1,0 +1,173 @@
+import { randomUUID } from 'node:crypto';
+import { PricingType, UserRole, VerificationStatus } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import app from '@/app';
+import { config } from '@/config/env';
+import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
+import { prisma } from '@/prisma/client';
+
+jest.mock('@/prisma/client', () =>
+  jest.requireActual('@root/tests/integration/test-database'),
+);
+
+const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
+  ? describe
+  : describe.skip;
+
+const dayMs = 24 * 60 * 60 * 1000;
+
+describeDatabase('Student profile publication with PostgreSQL', () => {
+  const accounts: string[] = [];
+  // Its own catalog entries, so the test does not depend on the imported one.
+  const domainId = randomUUID();
+  const specialtyId = randomUUID();
+  const studyFieldId = randomUUID();
+
+  beforeAll(async () => {
+    await prisma.domain.create({
+      data: { id: domainId, label: `Test publication ${domainId}` },
+    });
+    await prisma.specialty.create({
+      data: { id: specialtyId, domainId, label: 'Dépannage informatique' },
+    });
+    await prisma.studyField.create({
+      data: {
+        id: studyFieldId,
+        label: `Test publication ${studyFieldId}`,
+        specialties: { create: { specialtyId } },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: accounts } } });
+    await prisma.studyFieldSpecialty.deleteMany({ where: { studyFieldId } });
+    await prisma.studyField.delete({ where: { id: studyFieldId } });
+    await prisma.specialty.delete({ where: { id: specialtyId } });
+    await prisma.domain.delete({ where: { id: domainId } });
+    await prisma.$disconnect();
+  });
+
+  // A student whose only missing piece is the school certificate: a current
+  // education that allows one priced service.
+  async function createStudentWithoutCertificate() {
+    const id = randomUUID();
+    await prisma.user.create({
+      data: {
+        id,
+        birthDate: new Date('2000-01-01'),
+        emailVerifiedAt: new Date(),
+        roles: { create: { role: UserRole.STUDENT } },
+        profile: {
+          create: {
+            firstName: 'Camille',
+            lastName: 'Laurent',
+            city: 'Grenoble',
+          },
+        },
+        studentProfile: {
+          create: {
+            domainId: domainId,
+            description: 'Dépannage informatique à domicile.',
+            travelRadiusKm: 10,
+            educations: {
+              create: {
+                studyFieldId: studyFieldId,
+                title: 'Master 1 Génie informatique',
+                startDate: new Date(Date.now() - 100 * dayMs),
+                endDate: new Date(Date.now() + 300 * dayMs),
+              },
+            },
+            specialties: {
+              create: {
+                specialtyId: specialtyId,
+                pricingType: PricingType.HOURLY,
+                priceCents: 1800,
+              },
+            },
+            portfolioItems: {
+              create: [
+                {
+                  specialtyId: specialtyId,
+                  title: 'Réparation d’un iMac',
+                },
+                {
+                  specialtyId: specialtyId,
+                  title: 'Brouillon masqué',
+                  isVisible: false,
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+    accounts.push(id);
+    return {
+      id,
+      token:
+        'Bearer ' +
+        jwt.sign({ sub: id, roles: [UserRole.STUDENT] }, config.jwtSecret),
+    };
+  }
+
+  it('publishes only a complete profile, then shows it and its visible portfolio to everyone until unpublished', async () => {
+    const student = await createStudentWithoutCertificate();
+    const profilePath = `/api/users/${student.id}/student-profile`;
+    const portfolioPath = `/api/users/${student.id}/student-portfolio-items`;
+
+    const refused = await request(app)
+      .post('/api/student-profiles/me/publish')
+      .set('Authorization', student.token);
+    expect(refused.status).toBe(409);
+    expect(refused.body.missing).toEqual(['verification']);
+
+    const validUntil = new Date(Date.now() + 200 * dayMs);
+    await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        status: VerificationStatus.APPROVED,
+        validFrom: new Date(Date.now() - 30 * dayMs),
+        validUntil,
+        ...certificateRenewalDates(validUntil),
+      },
+    });
+    // Approving the certificate does not publish the profile on its own.
+    expect((await request(app).get(profilePath)).status).toBe(404);
+
+    const published = await request(app)
+      .post('/api/student-profiles/me/publish')
+      .set('Authorization', student.token);
+    expect(published.status).toBe(200);
+    expect(published.body.status).toBe('VISIBLE');
+
+    const publicProfile = await request(app).get(profilePath);
+    expect(publicProfile.status).toBe(200);
+    const publicPortfolio = await request(app).get(portfolioPath);
+    expect(publicPortfolio.status).toBe(200);
+    expect(publicPortfolio.body).toEqual([
+      expect.objectContaining({ title: 'Réparation d’un iMac', steps: [] }),
+    ]);
+    expect(publicPortfolio.body[0]).not.toHaveProperty('isVisible');
+
+    // Clearing a required field hides the published profile at once.
+    await prisma.userProfile.update({
+      where: { userId: student.id },
+      data: { city: null },
+    });
+    expect((await request(app).get(profilePath)).status).toBe(404);
+    expect((await request(app).get(portfolioPath)).status).toBe(404);
+    await prisma.userProfile.update({
+      where: { userId: student.id },
+      data: { city: 'Grenoble' },
+    });
+
+    const unpublished = await request(app)
+      .post('/api/student-profiles/me/unpublish')
+      .set('Authorization', student.token);
+    expect(unpublished.body.status).toBe('DRAFT');
+    expect((await request(app).get(profilePath)).status).toBe(404);
+    expect((await request(app).get(portfolioPath)).status).toBe(404);
+  });
+});
