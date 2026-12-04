@@ -1,8 +1,3 @@
-import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from '@/prisma/create-client';
 
-export const prisma = new PrismaClient({
-  adapter: new PrismaPg({
-    connectionString: process.env.CATALOG_TEST_DATABASE_URL,
-  }),
-});
+export const prisma = createPrismaClient(process.env.CATALOG_TEST_DATABASE_URL);

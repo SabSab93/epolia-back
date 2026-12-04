@@ -6,7 +6,7 @@ import {
   readCertificateDate,
   renewalDueWhere,
   serializeCertificateDates,
-  studentDocumentReviewWindowMs,
+  studentDocumentReviewCutoff,
 } from '@/modules/students/verifications/student-verification-validity';
 import {
   AccountStatus,
@@ -25,6 +25,7 @@ import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
 import { requireStudent } from '@/modules/students/require-student';
 import {
   detectedDocumentReason,
+  expiredStudentVerificationDecision,
   scheduleStudentDocumentDeletion,
   studentVerificationSelect,
   submitStudentVerification,
@@ -83,7 +84,7 @@ function reviewableVerification() {
     status: VerificationStatus.PENDING,
     scanStatus: StudentDocumentScanStatus.CLEAN,
     validFrom: { not: null },
-    createdAt: { gt: new Date(Date.now() - studentDocumentReviewWindowMs) },
+    createdAt: { gt: studentDocumentReviewCutoff(new Date()) },
     schoolDocumentStorageKey: { not: null },
   } satisfies Prisma.StudentVerificationWhereInput;
 }
@@ -148,14 +149,7 @@ function downloadableVerification(id: string) {
     ...activeStudentVerification,
     status: VerificationStatus.PENDING,
     scanStatus: StudentDocumentScanStatus.CLEAN,
-    OR: [
-      { validFrom: null },
-      {
-        createdAt: {
-          gt: new Date(Date.now() - studentDocumentReviewWindowMs),
-        },
-      },
-    ],
+    createdAt: { gt: studentDocumentReviewCutoff(new Date()) },
   } satisfies Prisma.StudentVerificationWhereUniqueInput;
 }
 
@@ -293,10 +287,19 @@ studentVerificationsRouter.get(
           item.validFrom <= today &&
           (!item.replacedOn || item.replacedOn > today),
       ) ?? null;
+    const cutoff = studentDocumentReviewCutoff(now);
+    const history = profile.verifications.map((verification) =>
+      serializeCertificateDates(
+        verification.status === VerificationStatus.PENDING &&
+          verification.createdAt <= cutoff
+          ? { ...verification, ...expiredStudentVerificationDecision }
+          : verification,
+      ),
+    );
     response.set('Cache-Control', 'private, no-store').json({
-      currentStatus: latest?.status ?? null,
+      currentStatus: history[0]?.status ?? null,
       coverage: certificateCoverage(approved, latest, now),
-      history: profile.verifications.map(serializeCertificateDates),
+      history,
     });
   },
 );
@@ -558,9 +561,7 @@ studentVerificationsRouter.patch(
       if (!original) throw verificationNotFound();
       if (
         original.status === VerificationStatus.PENDING &&
-        original.validFrom &&
-        original.createdAt.getTime() + studentDocumentReviewWindowMs <=
-          reviewedAt.getTime()
+        original.createdAt <= studentDocumentReviewCutoff(reviewedAt)
       ) {
         throw new AppError(
           409,

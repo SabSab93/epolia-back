@@ -202,7 +202,7 @@ export const studentVerificationPaths = {
         404: { description: 'Education not found in the student profile' },
         409: {
           description:
-            'A request is pending, renewal is too early or the new certificate does not extend the end date',
+            'A request is still in its review window, renewal is too early or the new certificate does not extend the end date',
         },
         413: { description: 'Document is larger than 10 MB' },
         415: {
@@ -223,6 +223,8 @@ export const studentVerificationPaths = {
   '/api/student-verifications/me': {
     get: {
       summary: 'Read your student verification history',
+      description:
+        'A request whose review window expired appears as rejected with an expiry reason. The student can submit a replacement while file deletion is processed separately.',
       tags,
       security,
       responses: {

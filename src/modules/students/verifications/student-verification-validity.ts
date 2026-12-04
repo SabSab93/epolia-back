@@ -4,6 +4,10 @@ import { studentVerificationOrder } from '@/modules/students/verifications/stude
 
 export const studentDocumentReviewWindowMs = 30 * 24 * 60 * 60 * 1000;
 
+export function studentDocumentReviewCutoff(now: Date) {
+  return new Date(now.getTime() - studentDocumentReviewWindowMs);
+}
+
 const parisDateFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Paris',
   year: 'numeric',
@@ -113,7 +117,7 @@ export function certificateCoverage(
     deadline != null &&
     newest?.status === VerificationStatus.PENDING &&
     parisDate(newest.createdAt) <= deadline &&
-    newest.createdAt.getTime() + studentDocumentReviewWindowMs > now.getTime();
+    newest.createdAt > studentDocumentReviewCutoff(now);
 
   return {
     validityStatus,
