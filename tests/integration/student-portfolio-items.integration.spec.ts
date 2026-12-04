@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import { PricingType, UserRole } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import app from '@/app';
+import { config } from '@/config/env';
+import { prisma } from '@/prisma/client';
+
+jest.mock('@/prisma/client', () =>
+  jest.requireActual('@root/tests/integration/test-database'),
+);
+
+const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
+  ? describe
+  : describe.skip;
+
+const ownPath = '/api/student-portfolio-items/me';
+
+describeDatabase('Student portfolio with PostgreSQL', () => {
+  const accounts: string[] = [];
+
+  // Every student offers the same specialty, taken from the catalog.
+  async function createStudent(specialtyId: string) {
+    const id = randomUUID();
+    await prisma.user.create({
+      data: {
+        id,
+        birthDate: new Date('2000-01-01'),
+        emailVerifiedAt: new Date(),
+        roles: { create: { role: UserRole.STUDENT } },
+        studentProfile: {
+          create: {
+            specialties: {
+              create: {
+                specialtyId,
+                pricingType: PricingType.HOURLY,
+                priceCents: 2000,
+              },
+            },
+          },
+        },
+      },
+    });
+    accounts.push(id);
+    return (
+      'Bearer ' +
+      jwt.sign({ sub: id, roles: [UserRole.STUDENT] }, config.jwtSecret)
+    );
+  }
+
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: accounts } } });
+    await prisma.$disconnect();
+  });
+
+  it('lets the owner add, hide, list and delete an item that another student cannot reach', async () => {
+    const specialty = await prisma.specialty.findFirstOrThrow({
+      select: { id: true, label: true },
+    });
+    const owner = await createStudent(specialty.id);
+    const other = await createStudent(specialty.id);
+
+    const created = await request(app)
+      .post(ownPath)
+      .set('Authorization', owner)
+      .send({ specialtyId: specialty.id, title: 'Réparation d’un iMac' });
+    expect(created.status).toBe(201);
+    expect(created.body.specialty).toEqual(specialty);
+    const itemPath = `/api/student-portfolio-items/${created.body.id}`;
+
+    const hidden = await request(app)
+      .patch(itemPath)
+      .set('Authorization', owner)
+      .send({ isVisible: false });
+    expect(hidden.body.isVisible).toBe(false);
+
+    const owned = await request(app).get(ownPath).set('Authorization', owner);
+    expect(owned.body).toEqual([
+      expect.objectContaining({ id: created.body.id, isVisible: false }),
+    ]);
+
+    const othersList = await request(app)
+      .get(ownPath)
+      .set('Authorization', other);
+    expect(othersList.body).toEqual([]);
+    const othersChange = await request(app)
+      .patch(itemPath)
+      .set('Authorization', other)
+      .send({ title: 'Volé' });
+    const othersDelete = await request(app)
+      .delete(itemPath)
+      .set('Authorization', other);
+    expect(othersChange.status).toBe(404);
+    expect(othersDelete.status).toBe(404);
+
+    const deleted = await request(app)
+      .delete(itemPath)
+      .set('Authorization', owner);
+    expect(deleted.status).toBe(204);
+    expect(
+      await prisma.studentPortfolioItem.count({
+        where: { id: created.body.id },
+      }),
+    ).toBe(0);
+  });
+});

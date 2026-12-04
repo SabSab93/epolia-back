@@ -7,6 +7,10 @@ import {
   studentAvailabilitySchemas,
 } from '@/modules/students/availabilities/openapi';
 import {
+  studentPortfolioPaths,
+  studentPortfolioSchemas,
+} from '@/modules/students/portfolio/openapi';
+import {
   studentVerificationPaths,
   studentVerificationSchemas,
 } from '@/modules/students/verifications/openapi';
@@ -33,6 +37,7 @@ export const swaggerDocument = {
     ...catalogPaths,
     ...studentsPaths,
     ...studentAvailabilityPaths,
+    ...studentPortfolioPaths,
     ...studentVerificationPaths,
     ...adminUsersPaths,
   },
@@ -65,6 +70,7 @@ export const swaggerDocument = {
     },
     schemas: {
       ...studentAvailabilitySchemas,
+      ...studentPortfolioSchemas,
       ...studentVerificationSchemas,
       EducationCampus: {
         type: 'object',

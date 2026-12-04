@@ -1,0 +1,215 @@
+import { Prisma } from '@prisma/client';
+import { Router } from 'express';
+import { AppError } from '@/errors/app-error';
+import { requireAuth } from '@/modules/auth/auth.middleware';
+import {
+  getStudentProfile,
+  lockStudentProfile,
+} from '@/modules/students/eligibility';
+import { requireStudent } from '@/modules/students/require-student';
+import { prisma } from '@/prisma/client';
+import { cleanOptionalText, uuidRegex } from '@/validation/input-formats';
+import {
+  assertMaxLength,
+  maxLength,
+  maxPortfolioItemsPerStudent,
+} from '@/validation/input-limits';
+
+export const studentPortfolioItemsRouter = Router();
+
+const portfolioItemSelect = {
+  id: true,
+  title: true,
+  description: true,
+  isVisible: true,
+  specialty: { select: { id: true, label: true } },
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.StudentPortfolioItemSelect;
+
+function invalid(message: string) {
+  return new AppError(400, 'VALIDATION_ERROR', message);
+}
+
+function parseTitle(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw invalid('title is required');
+  }
+  assertMaxLength(value, 'title', maxLength.portfolioTitle);
+  return value.trim();
+}
+
+function parseSpecialtyId(value: unknown) {
+  if (typeof value !== 'string' || !uuidRegex.test(value)) {
+    throw invalid('specialtyId is invalid');
+  }
+  return value;
+}
+
+// Absent keeps the description, null or blank clears it.
+function parseDescription(value: unknown) {
+  if (value === undefined) return undefined;
+  if (value !== null && typeof value !== 'string') {
+    throw invalid('description must be a string');
+  }
+  assertMaxLength(value, 'description', maxLength.portfolioDescription);
+  return cleanOptionalText(value);
+}
+
+function parseVisibility(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw invalid('isVisible must be a boolean');
+  return value;
+}
+
+function parseItemId(id: unknown) {
+  if (typeof id !== 'string' || !uuidRegex.test(id)) {
+    throw invalid('portfolioItemId is invalid');
+  }
+  return id;
+}
+
+// For now the student picks one of the specialties they offer. Once missions
+// exist, it will come from the mission the item describes. The portfolio is a
+// history: an item keeps its specialty if the student stops offering it.
+async function assertOfferedSpecialty(
+  tx: Prisma.TransactionClient,
+  studentId: string,
+  specialtyId: string,
+) {
+  const offered = await tx.studentSpecialty.findUnique({
+    where: { studentId_specialtyId: { studentId, specialtyId } },
+    select: { specialtyId: true },
+  });
+  if (!offered) {
+    throw new AppError(
+      400,
+      'SPECIALTY_NOT_OFFERED',
+      'specialtyId must be one of your specialties',
+    );
+  }
+}
+
+function itemNotFound() {
+  return new AppError(
+    404,
+    'PORTFOLIO_ITEM_NOT_FOUND',
+    'Portfolio item not found',
+  );
+}
+
+// The owner also sees hidden items, even while the profile is a draft.
+// No pagination: a student has at most maxPortfolioItemsPerStudent items.
+studentPortfolioItemsRouter.get(
+  '/student-portfolio-items/me',
+  requireAuth,
+  async (_request, response) => {
+    const user = requireStudent(response);
+    await getStudentProfile(prisma, user.id);
+    const items = await prisma.studentPortfolioItem.findMany({
+      where: { studentId: user.id },
+      select: portfolioItemSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+
+    response.status(200).json(items);
+  },
+);
+
+studentPortfolioItemsRouter.post(
+  '/student-portfolio-items/me',
+  requireAuth,
+  async (request, response) => {
+    const user = requireStudent(response);
+    const body = request.body ?? {};
+    const data = {
+      specialtyId: parseSpecialtyId(body.specialtyId),
+      title: parseTitle(body.title),
+      description: parseDescription(body.description),
+      isVisible: parseVisibility(body.isVisible),
+    };
+
+    const item = await prisma.$transaction(async (tx) => {
+      // The lock makes two simultaneous additions respect the limit.
+      await lockStudentProfile(tx, user.id);
+      await assertOfferedSpecialty(tx, user.id, data.specialtyId);
+      const count = await tx.studentPortfolioItem.count({
+        where: { studentId: user.id },
+      });
+      if (count >= maxPortfolioItemsPerStudent) {
+        throw new AppError(
+          409,
+          'PORTFOLIO_LIMIT_REACHED',
+          `A student can have at most ${maxPortfolioItemsPerStudent} portfolio items`,
+        );
+      }
+      return tx.studentPortfolioItem.create({
+        data: { ...data, studentId: user.id },
+        select: portfolioItemSelect,
+      });
+    });
+
+    response.status(201).json(item);
+  },
+);
+
+// Also hides or shows an item with isVisible.
+studentPortfolioItemsRouter.patch(
+  '/student-portfolio-items/:portfolioItemId',
+  requireAuth,
+  async (request, response) => {
+    const user = requireStudent(response);
+    const id = parseItemId(request.params.portfolioItemId);
+    const body = request.body ?? {};
+    const data = {
+      specialtyId:
+        body.specialtyId === undefined
+          ? undefined
+          : parseSpecialtyId(body.specialtyId),
+      title: body.title === undefined ? undefined : parseTitle(body.title),
+      description: parseDescription(body.description),
+      isVisible: parseVisibility(body.isVisible),
+    };
+    if (Object.values(data).every((value) => value === undefined)) {
+      throw invalid('Provide specialtyId, title, description or isVisible');
+    }
+
+    const item = await prisma.$transaction(async (tx) => {
+      await lockStudentProfile(tx, user.id);
+      const owned = await tx.studentPortfolioItem.findFirst({
+        where: { id, studentId: user.id },
+        select: { id: true },
+      });
+      if (!owned) throw itemNotFound();
+      if (data.specialtyId) {
+        await assertOfferedSpecialty(tx, user.id, data.specialtyId);
+      }
+      return tx.studentPortfolioItem.update({
+        where: { id },
+        data,
+        select: portfolioItemSelect,
+      });
+    });
+
+    response.status(200).json(item);
+  },
+);
+
+studentPortfolioItemsRouter.delete(
+  '/student-portfolio-items/:portfolioItemId',
+  requireAuth,
+  async (request, response) => {
+    const user = requireStudent(response);
+    const id = parseItemId(request.params.portfolioItemId);
+    // Same lock as PATCH: a simultaneous change then sees the item gone (404).
+    await prisma.$transaction(async (tx) => {
+      await lockStudentProfile(tx, user.id);
+      const deleted = await tx.studentPortfolioItem.deleteMany({
+        where: { id, studentId: user.id },
+      });
+      if (!deleted.count) throw itemNotFound();
+    });
+
+    response.sendStatus(204);
+  },
+);
