@@ -24,7 +24,8 @@ export async function lockStudentProfile(
   tx: Prisma.TransactionClient,
   studentId: string,
 ) {
-  // Serialize education, domain and specialty changes for the same student.
+  // Serialize education, domain, specialty, availability and portfolio changes
+  // for the same student.
   await tx.$queryRaw`
     SELECT user_id FROM student_profiles
     WHERE user_id = ${studentId}::uuid FOR UPDATE

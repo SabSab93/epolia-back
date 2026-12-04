@@ -1,0 +1,176 @@
+import {
+  maxLength,
+  maxPortfolioItemsPerStudent,
+} from '@/validation/input-limits';
+
+const tags = ['StudentPortfolio'];
+const security = [{ bearerAuth: [] }];
+const savedItem = {
+  description: 'Saved portfolio item',
+  content: {
+    'application/json': {
+      schema: { $ref: '#/components/schemas/StudentPortfolioItem' },
+    },
+  },
+};
+const authenticationErrors = {
+  401: { description: 'Authentication required' },
+  403: { description: 'Student role required' },
+};
+const specialtyRule =
+  'specialtyId must be one of the specialties the student offers (SPECIALTY_NOT_OFFERED otherwise).';
+
+export const studentPortfolioSchemas = {
+  StudentPortfolioItemInput: {
+    type: 'object',
+    properties: {
+      specialtyId: {
+        type: 'string',
+        format: 'uuid',
+        description: specialtyRule,
+      },
+      title: {
+        type: 'string',
+        maxLength: maxLength.portfolioTitle,
+        example: 'Réparation et optimisation d’un iMac 27 pouces',
+      },
+      description: {
+        type: 'string',
+        nullable: true,
+        maxLength: maxLength.portfolioDescription,
+        description: 'Null or blank clears it.',
+      },
+      isVisible: {
+        type: 'boolean',
+        description: 'False hides the item from the public profile.',
+      },
+    },
+  },
+  StudentPortfolioItem: {
+    type: 'object',
+    required: [
+      'id',
+      'title',
+      'description',
+      'isVisible',
+      'specialty',
+      'createdAt',
+      'updatedAt',
+    ],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      title: { type: 'string' },
+      description: { type: 'string', nullable: true },
+      isVisible: { type: 'boolean' },
+      specialty: {
+        type: 'object',
+        required: ['id', 'label'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          label: { type: 'string' },
+        },
+      },
+      createdAt: { type: 'string', format: 'date-time' },
+      updatedAt: { type: 'string', format: 'date-time' },
+    },
+  },
+};
+
+export const studentPortfolioPaths = {
+  '/api/student-portfolio-items/me': {
+    get: {
+      summary: 'List owned portfolio items, hidden ones included',
+      description: 'Newest first. Works while the profile is a draft.',
+      tags,
+      security,
+      responses: {
+        200: {
+          description: 'Owned portfolio items',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/StudentPortfolioItem' },
+              },
+            },
+          },
+        },
+        ...authenticationErrors,
+        404: { description: 'Student profile not found' },
+      },
+    },
+    post: {
+      summary: 'Add an owned portfolio item',
+      description: `${specialtyRule} At most ${maxPortfolioItemsPerStudent} items per student. Visible by default.`,
+      tags,
+      security,
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              allOf: [
+                { $ref: '#/components/schemas/StudentPortfolioItemInput' },
+                { type: 'object', required: ['specialtyId', 'title'] },
+              ],
+            },
+          },
+        },
+      },
+      responses: {
+        201: savedItem,
+        400: {
+          description:
+            'Invalid specialty or text, or SPECIALTY_NOT_OFFERED: specialty not offered',
+        },
+        ...authenticationErrors,
+        404: { description: 'Student profile not found' },
+        409: { description: 'PORTFOLIO_LIMIT_REACHED: too many items' },
+      },
+    },
+  },
+  '/api/student-portfolio-items/{portfolioItemId}': {
+    parameters: [
+      {
+        name: 'portfolioItemId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', format: 'uuid' },
+      },
+    ],
+    patch: {
+      summary: 'Change, hide or show an owned portfolio item',
+      description: 'Send at least one field. isVisible hides or shows it.',
+      tags,
+      security,
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/StudentPortfolioItemInput' },
+          },
+        },
+      },
+      responses: {
+        200: savedItem,
+        400: {
+          description:
+            'Invalid field or identifier, empty body, or SPECIALTY_NOT_OFFERED',
+        },
+        ...authenticationErrors,
+        404: { description: 'Owned portfolio item not found' },
+      },
+    },
+    delete: {
+      summary: 'Remove an owned portfolio item',
+      tags,
+      security,
+      responses: {
+        204: { description: 'Item removed' },
+        400: { description: 'Invalid identifier' },
+        ...authenticationErrors,
+        404: { description: 'Owned portfolio item not found' },
+      },
+    },
+  },
+};
