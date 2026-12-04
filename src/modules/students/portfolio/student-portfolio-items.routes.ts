@@ -71,6 +71,16 @@ function parseRequiredText(value: unknown, field: string, max: number) {
   return value.trim();
 }
 
+// Each line is shown as a bullet point: blank lines are dropped so that no
+// bullet is empty.
+function parseStepContent(value: unknown, field: string) {
+  return parseRequiredText(value, field, maxLength.portfolioStepContent)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line)
+    .join('\n');
+}
+
 // The list order gives the position, from 1. An empty list removes the steps.
 function parseSteps(value: unknown) {
   if (!Array.isArray(value)) throw invalid('steps must be an array');
@@ -91,11 +101,7 @@ function parseSteps(value: unknown) {
         `${field}.title`,
         maxLength.portfolioStepTitle,
       ),
-      content: parseRequiredText(
-        content,
-        `${field}.content`,
-        maxLength.portfolioStepContent,
-      ),
+      content: parseStepContent(content, `${field}.content`),
     };
   });
 }
