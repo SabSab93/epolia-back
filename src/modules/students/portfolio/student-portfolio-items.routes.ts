@@ -13,6 +13,7 @@ import {
   assertMaxLength,
   maxLength,
   maxPortfolioItemsPerStudent,
+  maxStepsPerPortfolioItem,
 } from '@/validation/input-limits';
 
 export const studentPortfolioItemsRouter = Router();
@@ -23,6 +24,10 @@ const portfolioItemSelect = {
   description: true,
   isVisible: true,
   specialty: { select: { id: true, label: true } },
+  steps: {
+    select: { position: true, title: true, content: true },
+    orderBy: { position: 'asc' },
+  },
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.StudentPortfolioItemSelect;
@@ -32,11 +37,7 @@ function invalid(message: string) {
 }
 
 function parseTitle(value: unknown) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw invalid('title is required');
-  }
-  assertMaxLength(value, 'title', maxLength.portfolioTitle);
-  return value.trim();
+  return parseRequiredText(value, 'title', maxLength.portfolioTitle);
 }
 
 function parseSpecialtyId(value: unknown) {
@@ -60,6 +61,49 @@ function parseVisibility(value: unknown) {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') throw invalid('isVisible must be a boolean');
   return value;
+}
+
+function parseRequiredText(value: unknown, field: string, max: number) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw invalid(`${field} is required`);
+  }
+  assertMaxLength(value, field, max);
+  return value.trim();
+}
+
+// Each line is shown as a bullet point: blank lines are dropped so that no
+// bullet is empty.
+function parseStepContent(value: unknown, field: string) {
+  return parseRequiredText(value, field, maxLength.portfolioStepContent)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line)
+    .join('\n');
+}
+
+// The list order gives the position, from 1. An empty list removes the steps.
+function parseSteps(value: unknown) {
+  if (!Array.isArray(value)) throw invalid('steps must be an array');
+  if (value.length > maxStepsPerPortfolioItem) {
+    throw invalid(`steps must have at most ${maxStepsPerPortfolioItem} items`);
+  }
+  return value.map((step: unknown, index) => {
+    // Errors name the step, e.g. "steps[0].title is required".
+    const field = `steps[${index}]`;
+    if (typeof step !== 'object' || step === null) {
+      throw invalid(`${field} must be an object`);
+    }
+    const { title, content } = step as Record<string, unknown>;
+    return {
+      position: index + 1,
+      title: parseRequiredText(
+        title,
+        `${field}.title`,
+        maxLength.portfolioStepTitle,
+      ),
+      content: parseStepContent(content, `${field}.content`),
+    };
+  });
 }
 
 function parseItemId(id: unknown) {
@@ -187,6 +231,40 @@ studentPortfolioItemsRouter.patch(
       return tx.studentPortfolioItem.update({
         where: { id },
         data,
+        select: portfolioItemSelect,
+      });
+    });
+
+    response.status(200).json(item);
+  },
+);
+
+// Replaces all the steps at once: adding, removing and reordering are one call.
+studentPortfolioItemsRouter.put(
+  '/student-portfolio-items/:portfolioItemId/steps',
+  requireAuth,
+  async (request, response) => {
+    const user = requireStudent(response);
+    const id = parseItemId(request.params.portfolioItemId);
+    const steps = parseSteps((request.body ?? {}).steps);
+
+    const item = await prisma.$transaction(async (tx) => {
+      await lockStudentProfile(tx, user.id);
+      const owned = await tx.studentPortfolioItem.findFirst({
+        where: { id, studentId: user.id },
+        select: { id: true },
+      });
+      if (!owned) throw itemNotFound();
+      await tx.studentPortfolioStep.deleteMany({
+        where: { portfolioItemId: id },
+      });
+      await tx.studentPortfolioStep.createMany({
+        data: steps.map((step) => ({ ...step, portfolioItemId: id })),
+      });
+      // Also marks the item as changed.
+      return tx.studentPortfolioItem.update({
+        where: { id },
+        data: { updatedAt: new Date() },
         select: portfolioItemSelect,
       });
     });

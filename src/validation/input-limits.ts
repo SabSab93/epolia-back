@@ -20,11 +20,15 @@ export const maxLength = {
   studentVerificationRejectionReason: 500,
   portfolioTitle: 100,
   portfolioDescription: 1000,
+  portfolioStepTitle: 60,
+  portfolioStepContent: 500,
 } as const;
 
 export const maxEducationsPerStudent = 20;
 
 export const maxPortfolioItemsPerStudent = 20;
+
+export const maxStepsPerPortfolioItem = 6;
 
 // Longest period listed at once: the app shows the current week and the next
 // three, so 31 days is enough.
