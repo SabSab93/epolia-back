@@ -373,6 +373,35 @@ describe('Student portfolio routes', () => {
     expect(prismaMock.$queryRaw).toHaveBeenCalled();
   });
 
+  it('drops the blank lines of a step content, so no bullet is empty', async () => {
+    prismaMock.studentPortfolioItem.findFirst.mockResolvedValue({ id: itemId });
+    prismaMock.studentPortfolioItem.update.mockResolvedValue(item);
+
+    const response = await replaceSteps({
+      steps: [
+        {
+          title: 'Trouver la panne',
+          content: 'Test du disque\r\n\n   \n  Disque HS  ',
+        },
+      ],
+    });
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.studentPortfolioStep.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ content: 'Test du disque\nDisque HS' })],
+    });
+  });
+
+  it('rejects a steps identifier that is not a UUID before any query', async () => {
+    const response = await request(app)
+      .put('/api/student-portfolio-items/not-a-uuid/steps')
+      .set('Authorization', token())
+      .send({ steps: [] });
+
+    expect(response.status).toBe(400);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
   it('removes every step with an empty list', async () => {
     prismaMock.studentPortfolioItem.findFirst.mockResolvedValue({ id: itemId });
     prismaMock.studentPortfolioItem.update.mockResolvedValue(item);
