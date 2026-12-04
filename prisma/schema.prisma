@@ -34,12 +34,6 @@ enum PricingType {
   FIXED
 }
 
-enum PortfolioMediaType {
-  IMAGE
-  VIDEO
-  LINK
-}
-
 enum MissionStatus {
   PROPOSED
   ACCEPTED
@@ -235,6 +229,7 @@ model Specialty {
   domain             Domain                @relation(fields: [domainId], references: [id], onDelete: Restrict)
   studentSpecialties StudentSpecialty[]
   missionItems       MissionItem[]
+  portfolioItems     StudentPortfolioItem[]
   studyFields        StudyFieldSpecialty[]
 
   @@unique([domainId, label])
@@ -411,19 +406,20 @@ model StudentEducation {
 }
 
 model StudentPortfolioItem {
-  id          String             @id @default(uuid()) @db.Uuid
-  studentId   String             @map("student_id") @db.Uuid
-  title       String?
+  id          String   @id @default(uuid()) @db.Uuid
+  studentId   String   @map("student_id") @db.Uuid
+  specialtyId String   @map("specialty_id") @db.Uuid
+  title       String
   description String?
-  mediaUrl    String             @map("media_url")
-  mediaType   PortfolioMediaType @map("media_type")
-  isVisible   Boolean            @default(true) @map("is_visible")
-  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  isVisible   Boolean  @default(true) @map("is_visible")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  student StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  student   StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
+  specialty Specialty      @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
 
   @@index([studentId])
+  @@index([specialtyId])
   @@map("student_portfolio_items")
 }
 
