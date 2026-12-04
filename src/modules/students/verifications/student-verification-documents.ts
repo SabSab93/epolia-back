@@ -19,6 +19,7 @@ import {
   certificateCoverage,
   parisDate,
   readCertificateContext,
+  studentDocumentReviewCutoff,
   studentDocumentReviewWindowMs,
   studentVerificationValiditySelect,
 } from '@/modules/students/verifications/student-verification-validity';
@@ -29,6 +30,11 @@ const cleanupRetryMs = 5 * 60 * 1000;
 const cleanupNoLongerDue = new Error('Document cleanup is no longer due');
 export const detectedDocumentReason =
   'Le contrôle de sécurité a refusé ce fichier. Vous pouvez déposer un autre justificatif.';
+export const expiredStudentVerificationDecision = {
+  status: VerificationStatus.REJECTED,
+  rejectionReason:
+    'Le justificatif est arrivé à échéance avant la décision. Vous pouvez en déposer un nouveau.',
+};
 export const studentVerificationSelect = {
   ...studentVerificationValiditySelect,
   id: true,
@@ -72,7 +78,10 @@ async function assertCanSubmit(
     );
   }
   const { newest, approved } = await readCertificateContext(db, studentId, now);
-  if (newest?.status === VerificationStatus.PENDING) {
+  if (
+    newest?.status === VerificationStatus.PENDING &&
+    newest.createdAt > studentDocumentReviewCutoff(now)
+  ) {
     throw new AppError(
       409,
       'STUDENT_VERIFICATION_ALREADY_PENDING',
@@ -148,6 +157,15 @@ export async function submitStudentVerification(
         throw new AppError(403, 'FORBIDDEN', 'Active student account required');
       }
       const now = new Date();
+      // Re-read coverage after serializing expiry with any decision on the old request.
+      await tx.studentVerification.updateMany({
+        where: {
+          studentId,
+          status: VerificationStatus.PENDING,
+          createdAt: { lte: studentDocumentReviewCutoff(now) },
+        },
+        data: expiredStudentVerificationDecision,
+      });
       const keepVisibility = await assertCanSubmit(
         tx,
         studentId,
@@ -271,11 +289,7 @@ export async function purgeStudentDocument(storageKey: string, now: Date) {
           schoolDocumentStorageKey: storageKey,
           status: VerificationStatus.PENDING,
         },
-        data: {
-          status: VerificationStatus.REJECTED,
-          rejectionReason:
-            'Le justificatif est arrivé à échéance avant la décision. Vous pouvez en déposer un nouveau.',
-        },
+        data: expiredStudentVerificationDecision,
       });
       await tx.studentVerification.updateMany({
         where: { schoolDocumentStorageKey: storageKey },

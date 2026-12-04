@@ -5,6 +5,7 @@ import request from 'supertest';
 import app from '@/app';
 import { config } from '@/config/env';
 import { prisma } from '@/prisma/client';
+import { createPrismaClient } from '@/prisma/create-client';
 
 jest.mock('@/prisma/client', () =>
   jest.requireActual('@root/tests/integration/test-database'),
@@ -45,6 +46,28 @@ describeDatabase('Student availabilities with PostgreSQL', () => {
     });
     await prisma.user.deleteMany({ where: { id: { in: accounts } } });
     await prisma.$disconnect();
+  });
+
+  it('round-trips an instant in UTC while preserving other connection options', async () => {
+    const url = new URL(process.env.CATALOG_TEST_DATABASE_URL!);
+    url.searchParams.set(
+      'options',
+      '-c TimeZone=Europe/Paris -c application_name=epolia-test-timezone',
+    );
+    const client = createPrismaClient(url.toString());
+    const instant = new Date('2026-10-25T00:30:00.000Z');
+    try {
+      const session = await client.$queryRaw`
+        SELECT current_setting('TimeZone') AS timezone,
+               current_setting('application_name') AS application_name,
+               ${instant}::timestamptz AS instant
+      `;
+      expect(session).toEqual([
+        { timezone: 'UTC', application_name: 'epolia-test-timezone', instant },
+      ]);
+    } finally {
+      await client.$disconnect();
+    }
   });
 
   it('keeps owned slots across time zones and day bounds without changing a mission', async () => {

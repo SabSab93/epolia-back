@@ -36,6 +36,8 @@ Variables principales :
 - `REGISTRATION_TERMS_VERSION` : version exacte des CGU présentées à l’inscription. Tant qu’aucune version n’est configurée, la création de compte renvoie `503 REGISTRATION_TERMS_UNAVAILABLE`.
 - `STUDENT_VERIFICATION_REVIEWER_IDS` contient les UUID des comptes admins habilités à traiter les justificatifs, séparés par des virgules. Une liste vide refuse l’accès aux routes admin des justificatifs. Modifier la liste dans la configuration serveur, puis redémarrer l’API.
 
+Les connexions applicatives demandent le fuseau UTC pour préserver les horodatages avec l’adaptateur Prisma. Si le pooler filtre les options de connexion, la base doit fournir des sessions en UTC. C’est le réglage par défaut de Supabase.
+
 Pour tester l’inscription, configurer une version de test dans l’API et envoyer cette même version depuis l’interface avec le document provisoire « CGU à compléter ».
 
 Exemple local :
