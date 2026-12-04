@@ -14,6 +14,10 @@ import {
   parisDate,
 } from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
+import {
+  meetPublicationRequirements,
+  removePublicationCatalog,
+} from '@root/tests/integration/publication-requirements';
 
 jest.mock('@/prisma/client', () =>
   jest.requireActual('@root/tests/integration/test-database'),
@@ -879,11 +883,15 @@ describeDatabase('Student verification decisions', () => {
     });
     const validUntil = new Date(today.getTime() - 37 * 86_400_000);
     const dates = certificateRenewalDates(validUntil);
+    let catalog: Awaited<
+      ReturnType<typeof meetPublicationRequirements>
+    > | null = null;
     try {
       await prisma.studentProfile.update({
         where: { userId: student.id },
         data: { status: 'VISIBLE', domainId: domain.id },
       });
+      catalog = await meetPublicationRequirements(student.id);
       await prisma.studentVerification.create({
         data: {
           studentId: student.id,
@@ -913,6 +921,7 @@ describeDatabase('Student verification decisions', () => {
         }),
       ).toMatchObject({ status: 'DRAFT' });
     } finally {
+      if (catalog) await removePublicationCatalog(student.id, catalog);
       await prisma.studentProfile.update({
         where: { userId: student.id },
         data: { domainId: null },

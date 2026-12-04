@@ -15,6 +15,7 @@ import request from 'supertest';
 import { config } from '@/config/env';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { prisma } from '@/prisma/client';
+import { fillPublicationTexts } from '@root/tests/integration/publication-requirements';
 import { studentEducationsRouter } from '@/modules/students/educations/student-educations.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
 import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
@@ -813,6 +814,7 @@ databaseTests(
           schoolDocumentStorageKey: 'test-only-proof',
         },
       });
+      await fillPublicationTexts(studentId);
       await prisma.studentProfile.update({
         where: { userId: studentId },
         data: { status: ProfileStatus.VISIBLE },
@@ -820,6 +822,8 @@ databaseTests(
     }
 
     it('hides a published profile when the student role is removed', async () => {
+      await education('Test Developpement');
+      expect((await addSpecialty('Site vitrine')).status).toBe(201);
       await visibleProfile();
       const path = `/api/users/${studentId}/student-profile`;
       await request(app).get(path).expect(200);
