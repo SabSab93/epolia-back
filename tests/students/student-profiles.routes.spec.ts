@@ -19,6 +19,7 @@ jest.mock('@/prisma/client', () => {
     user: {
       findUnique: jest.fn(),
     },
+    userProfile: { findUnique: jest.fn() },
     studentProfile: {
       findUnique: jest.fn(),
       create: jest.fn(),
@@ -68,6 +69,7 @@ type PrismaMock = {
   user: {
     findUnique: SingleArgMock;
   };
+  userProfile: { findUnique: SingleArgMock };
   studentProfile: {
     findUnique: SingleArgMock;
     create: SingleArgMock;
@@ -140,7 +142,15 @@ describe('Student profile routes', () => {
       renewalDeadline: new Date('2099-02-01'),
       replacedOn: null,
     });
-    prismaMock.studentSpecialty.count.mockResolvedValue(0);
+    prismaMock.userProfile.findUnique.mockResolvedValue({
+      firstName: 'Camille',
+      lastName: 'Laurent',
+      city: 'Grenoble',
+    });
+    // One specialty, allowed by a current education.
+    prismaMock.studentSpecialty.count.mockImplementation(async (args) =>
+      (args as { where: { specialty?: unknown } }).where.specialty ? 0 : 1,
+    );
     prismaMock.$transaction.mockImplementation(async (callback) =>
       callback(prismaMock),
     );
@@ -312,6 +322,7 @@ describe('Student profile routes', () => {
       userId: userMock.id,
       title: 'Developpeuse web',
       travelRadiusKm: 8,
+      missing: [],
     });
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(prismaMock.studentProfile.findUnique).toHaveBeenCalledWith({
@@ -655,4 +666,226 @@ describe('Student profile routes', () => {
       expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
     },
   );
+
+  it('hides a published profile that has become incomplete', async () => {
+    prismaMock.studentProfile.findUnique.mockResolvedValue({
+      ...profileMock,
+      description: null,
+    });
+    const response = await request(createTestApp()).get(
+      `/api/users/${userMock.id}/student-profile`,
+    );
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
+  });
+
+  describe('publication', () => {
+    const publish = () =>
+      request(createTestApp())
+        .post('/api/student-profiles/me/publish')
+        .set('Authorization', `Bearer ${createAccessToken()}`);
+    const unpublish = () =>
+      request(createTestApp())
+        .post('/api/student-profiles/me/unpublish')
+        .set('Authorization', `Bearer ${createAccessToken()}`);
+    const draft = { ...profileMock, status: ProfileStatus.DRAFT };
+
+    beforeEach(() => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        ...userMock,
+        emailVerifiedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      prismaMock.studentProfile.findUnique.mockResolvedValue(draft);
+      prismaMock.studentProfile.update.mockImplementation(async (args) => ({
+        ...draft,
+        ...(args as { data: object }).data,
+      }));
+    });
+
+    it('publishes a complete profile under the profile lock', async () => {
+      const response = await publish();
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe(ProfileStatus.VISIBLE);
+      expect(prismaMock.$queryRaw).toHaveBeenCalled();
+      expect(firstCallArg(prismaMock.studentProfile.update)).toEqual({
+        where: { userId: userMock.id },
+        data: { status: ProfileStatus.VISIBLE },
+      });
+    });
+
+    it('lists everything missing and keeps the draft', async () => {
+      prismaMock.userProfile.findUnique.mockResolvedValue(null);
+      prismaMock.studentProfile.findUnique.mockResolvedValue({
+        ...draft,
+        description: '  ',
+        travelRadiusKm: null,
+        domainId: null,
+      });
+      prismaMock.studentSpecialty.count.mockResolvedValue(0);
+      prismaMock.studentVerification.findFirst.mockResolvedValue(null);
+
+      const response = await publish();
+
+      expect(response.status).toBe(409);
+      expect(response.body).toMatchObject({
+        code: 'PROFILE_NOT_PUBLISHABLE',
+        missing: [
+          'firstName',
+          'lastName',
+          'city',
+          'travelRadiusKm',
+          'description',
+          'domain',
+          'specialty',
+          'verification',
+        ],
+      });
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a profile whose services are no longer allowed', async () => {
+      prismaMock.studentSpecialty.count.mockResolvedValue(1);
+
+      const response = await publish();
+
+      expect(response.status).toBe(409);
+      expect(response.body.missing).toEqual(['specialtyEligibility']);
+    });
+
+    it('refuses a pending school certificate', async () => {
+      prismaMock.studentVerification.findFirst.mockResolvedValue({
+        status: VerificationStatus.PENDING,
+      });
+
+      const response = await publish();
+
+      expect(response.status).toBe(409);
+      expect(response.body.missing).toEqual(['verification']);
+    });
+
+    it.each([
+      ['publish', publish],
+      ['unpublish', unpublish],
+    ])('does not let a suspended student %s', async (_action, call) => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue({
+        ...profileMock,
+        status: ProfileStatus.SUSPENDED,
+      });
+
+      const response = await call();
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('PROFILE_SUSPENDED');
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+
+    it('tells the owner what keeps a published profile hidden', async () => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue({
+        ...profileMock,
+        description: null,
+      });
+
+      const response = await request(createTestApp())
+        .get('/api/student-profiles/me')
+        .set('Authorization', `Bearer ${createAccessToken()}`);
+
+      expect(response.body).toMatchObject({
+        status: ProfileStatus.VISIBLE,
+        missing: ['description'],
+      });
+    });
+
+    it.each([
+      ['publish', ProfileStatus.VISIBLE, publish],
+      ['unpublish', ProfileStatus.DRAFT, unpublish],
+    ])(
+      'does not write when %s finds the status already set',
+      async (_action, status, call) => {
+        prismaMock.studentProfile.findUnique.mockResolvedValue({
+          ...profileMock,
+          status,
+        });
+
+        const response = await call();
+
+        expect(response.status).toBe(200);
+        expect(response.body.status).toBe(status);
+        expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['publish', publish],
+      ['unpublish', unpublish],
+    ])('answers 404 to %s without a student profile', async (_action, call) => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue(null);
+
+      const response = await call();
+
+      expect(response.status).toBe(404);
+      expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+
+    it('takes a published profile back to draft', async () => {
+      prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
+
+      const response = await unpublish();
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe(ProfileStatus.DRAFT);
+      expect(firstCallArg(prismaMock.studentProfile.update)).toEqual({
+        where: { userId: userMock.id },
+        data: { status: ProfileStatus.DRAFT },
+      });
+    });
+
+    it('still refuses VISIBLE through PATCH', async () => {
+      const response = await request(createTestApp())
+        .patch('/api/student-profiles/me')
+        .set('Authorization', `Bearer ${createAccessToken()}`)
+        .send({ status: ProfileStatus.VISIBLE });
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('PROFILE_PUBLICATION_NOT_AVAILABLE');
+    });
+
+    it.each([
+      ['publish', publish],
+      ['unpublish', unpublish],
+    ])('requires a confirmed e-mail to %s', async (_action, call) => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        ...userMock,
+        emailVerifiedAt: null,
+      });
+
+      const response = await call();
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('EMAIL_NOT_VERIFIED');
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+
+    it('requires authentication', async () => {
+      const response = await request(createTestApp()).post(
+        '/api/student-profiles/me/publish',
+      );
+
+      expect(response.status).toBe(401);
+    });
+
+    it('rejects an account without the student role', async () => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        ...userMock,
+        emailVerifiedAt: new Date('2026-01-01T00:00:00Z'),
+        roles: [{ role: UserRole.CUSTOMER }],
+      });
+
+      const response = await publish();
+
+      expect(response.status).toBe(403);
+      expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+    });
+  });
 });

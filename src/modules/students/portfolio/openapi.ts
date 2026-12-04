@@ -21,6 +21,28 @@ const authenticationErrors = {
 const specialtyRule =
   'specialtyId must be one of the specialties the student offers (SPECIALTY_NOT_OFFERED otherwise).';
 
+const specialtyProperty = {
+  type: 'object',
+  required: ['id', 'label'],
+  properties: {
+    id: { type: 'string', format: 'uuid' },
+    label: { type: 'string' },
+  },
+};
+const stepsProperty = {
+  type: 'array',
+  description: 'Ordered by position, from 1.',
+  items: {
+    type: 'object',
+    required: ['position', 'title', 'content'],
+    properties: {
+      position: { type: 'integer', minimum: 1 },
+      title: { type: 'string' },
+      content: { type: 'string' },
+    },
+  },
+};
+
 export const studentPortfolioSchemas = {
   StudentPortfolioItemInput: {
     type: 'object',
@@ -65,6 +87,20 @@ export const studentPortfolioSchemas = {
       },
     },
   },
+  PublicStudentPortfolioItem: {
+    type: 'object',
+    description:
+      'Same as StudentPortfolioItem, without isVisible and updatedAt.',
+    required: ['id', 'title', 'description', 'specialty', 'steps', 'createdAt'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      title: { type: 'string' },
+      description: { type: 'string', nullable: true },
+      specialty: specialtyProperty,
+      steps: stepsProperty,
+      createdAt: { type: 'string', format: 'date-time' },
+    },
+  },
   StudentPortfolioItem: {
     type: 'object',
     required: [
@@ -82,27 +118,8 @@ export const studentPortfolioSchemas = {
       title: { type: 'string' },
       description: { type: 'string', nullable: true },
       isVisible: { type: 'boolean' },
-      specialty: {
-        type: 'object',
-        required: ['id', 'label'],
-        properties: {
-          id: { type: 'string', format: 'uuid' },
-          label: { type: 'string' },
-        },
-      },
-      steps: {
-        type: 'array',
-        description: 'Ordered by position, from 1.',
-        items: {
-          type: 'object',
-          required: ['position', 'title', 'content'],
-          properties: {
-            position: { type: 'integer', minimum: 1 },
-            title: { type: 'string' },
-            content: { type: 'string' },
-          },
-        },
-      },
+      specialty: specialtyProperty,
+      steps: stepsProperty,
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
     },
@@ -110,6 +127,32 @@ export const studentPortfolioSchemas = {
 };
 
 export const studentPortfolioPaths = {
+  '/api/users/{userId}/student-portfolio-items': {
+    get: {
+      summary: 'List the visible portfolio items of a public student profile',
+      description:
+        'No authentication. Answers 404 unless the student profile is public (see GET /api/users/{userId}/student-profile). Hidden items are never listed. Newest first.',
+      tags,
+      parameters: [{ $ref: '#/components/parameters/UserId' }],
+      responses: {
+        200: {
+          description: 'Visible portfolio items',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'array',
+                items: {
+                  $ref: '#/components/schemas/PublicStudentPortfolioItem',
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'Invalid userId' },
+        404: { description: 'Student profile not public' },
+      },
+    },
+  },
   '/api/student-portfolio-items/me': {
     get: {
       summary: 'List owned portfolio items, hidden ones included',
