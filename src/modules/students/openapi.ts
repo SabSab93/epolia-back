@@ -10,7 +10,6 @@ const publicationGaps = {
       'city',
       'travelRadiusKm',
       'description',
-      'domain',
       'specialty',
       'specialtyEligibility',
       'verification',
@@ -227,7 +226,7 @@ export const studentsPaths = {
     post: {
       summary: 'Publish the authenticated student profile',
       description:
-        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, domain, at least one service allowed by a current education, and a valid school certificate. A profile that loses one later stays VISIBLE but is hidden until it is met again. Publishing a VISIBLE profile changes nothing.',
+        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, at least one priced service chosen in the onboarding and allowed by a current education, and a valid school certificate. A profile that loses one later stays VISIBLE but is hidden until it is met again. Publishing a VISIBLE profile changes nothing.',
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       responses: {

@@ -23,6 +23,9 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
   const domainId = randomUUID();
   const specialtyId = randomUUID();
   const studyFieldId = randomUUID();
+  // A catalog program that allows one "hors Cesu" service seeded by the migrations.
+  const offerId = randomUUID();
+  const serviceReference = 192;
 
   beforeAll(async () => {
     await prisma.domain.create({
@@ -38,10 +41,27 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
         specialties: { create: { specialtyId } },
       },
     });
+    await prisma.educationDirectoryCampus.create({
+      data: {
+        id: offerId,
+        label: 'Test publication campus',
+        city: 'Grenoble',
+        searchKey: `test publication ${offerId}`,
+        inGrenobleArea: true,
+        offers: {
+          create: { id: offerId, label: 'Master 1 Génie informatique' },
+        },
+      },
+    });
+    await prisma.offerServiceCandidate.create({
+      data: { offerId, serviceReference },
+    });
   });
 
   afterAll(async () => {
     await prisma.user.deleteMany({ where: { id: { in: accounts } } });
+    await prisma.offerServiceCandidate.deleteMany({ where: { offerId } });
+    await prisma.educationDirectoryCampus.delete({ where: { id: offerId } });
     await prisma.studyFieldSpecialty.deleteMany({ where: { studyFieldId } });
     await prisma.studyField.delete({ where: { id: studyFieldId } });
     await prisma.specialty.delete({ where: { id: specialtyId } });
@@ -50,7 +70,8 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
   });
 
   // A student whose only missing piece is the school certificate: a current
-  // education that allows one priced service.
+  // catalog education that allows the priced service chosen in the onboarding.
+  // The portfolio still refers to the former catalog's specialties.
   async function createStudentWithoutCertificate() {
     const id = randomUUID();
     await prisma.user.create({
@@ -66,22 +87,25 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
             city: 'Grenoble',
           },
         },
+        // No domain: the onboarding of the current catalog does not set one.
         studentProfile: {
           create: {
-            domainId: domainId,
             description: 'Dépannage informatique à domicile.',
             travelRadiusKm: 10,
             educations: {
               create: {
-                studyFieldId: studyFieldId,
+                source: 'CATALOG',
+                catalogOfferId: offerId,
+                catalogCampusId: offerId,
                 title: 'Master 1 Génie informatique',
+                school: 'Test School',
                 startDate: new Date(Date.now() - 100 * dayMs),
                 endDate: new Date(Date.now() + 300 * dayMs),
               },
             },
-            specialties: {
+            serviceChoices: {
               create: {
-                specialtyId: specialtyId,
+                serviceReference,
                 pricingType: PricingType.HOURLY,
                 priceCents: 1800,
               },
@@ -169,5 +193,48 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
     expect(unpublished.body.status).toBe('DRAFT');
     expect((await request(app).get(profilePath)).status).toBe(404);
     expect((await request(app).get(portfolioPath)).status).toBe(404);
+  });
+
+  it('counts only the services chosen in the onboarding that have a price and an allowed education', async () => {
+    const student = await createStudentWithoutCertificate();
+    const missing = async () =>
+      (
+        await request(app)
+          .get('/api/student-profiles/me')
+          .set('Authorization', student.token)
+      ).body.missing;
+
+    // A price is still to be set: the service does not count yet.
+    await prisma.studentServiceChoice.update({
+      where: {
+        studentId_serviceReference: { studentId: student.id, serviceReference },
+      },
+      data: { pricingType: null, priceCents: null },
+    });
+    expect(await missing()).toEqual(['specialty', 'verification']);
+
+    // The former catalog is not read any more.
+    await prisma.studentSpecialty.create({
+      data: {
+        studentId: student.id,
+        specialtyId,
+        pricingType: PricingType.HOURLY,
+        priceCents: 1800,
+      },
+    });
+    expect(await missing()).toEqual(['specialty', 'verification']);
+
+    // Priced again, but the education behind it has ended.
+    await prisma.studentServiceChoice.update({
+      where: {
+        studentId_serviceReference: { studentId: student.id, serviceReference },
+      },
+      data: { pricingType: PricingType.HOURLY, priceCents: 1800 },
+    });
+    await prisma.studentEducation.updateMany({
+      where: { studentId: student.id },
+      data: { endDate: new Date(Date.now() - dayMs) },
+    });
+    expect(await missing()).toEqual(['specialtyEligibility', 'verification']);
   });
 });

@@ -12,7 +12,15 @@ import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { prisma } from '@/prisma/client';
+import { eligibleCatalogServices } from '@/modules/students/service-choices/student-service-choices';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
+
+jest.mock('@/modules/students/service-choices/student-service-choices', () => ({
+  ...jest.requireActual(
+    '@/modules/students/service-choices/student-service-choices',
+  ),
+  eligibleCatalogServices: jest.fn(),
+}));
 
 jest.mock('@/prisma/client', () => {
   const mockPrisma = {
@@ -27,8 +35,8 @@ jest.mock('@/prisma/client', () => {
     },
     studentSpecialty: {
       deleteMany: jest.fn(),
-      count: jest.fn(),
     },
+    studentServiceChoice: { findMany: jest.fn() },
     studentVerification: { findFirst: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
@@ -77,8 +85,8 @@ type PrismaMock = {
   };
   studentSpecialty: {
     deleteMany: SingleArgMock;
-    count: SingleArgMock;
   };
+  studentServiceChoice: { findMany: SingleArgMock };
   studentVerification: { findFirst: SingleArgMock };
   $queryRaw: jest.Mock;
   $transaction: jest.Mock<
@@ -88,6 +96,13 @@ type PrismaMock = {
 };
 
 const prismaMock = prisma as unknown as PrismaMock;
+const eligibleServicesMock = jest.mocked(eligibleCatalogServices);
+const allowedService = {
+  reference: 192,
+  label: 'Dépannage informatique',
+  family: 'Informatique',
+  familyKey: 'informatique',
+};
 
 function createAccessToken() {
   return jwt.sign(
@@ -147,10 +162,11 @@ describe('Student profile routes', () => {
       lastName: 'Laurent',
       city: 'Grenoble',
     });
-    // One specialty, allowed by a current education.
-    prismaMock.studentSpecialty.count.mockImplementation(async (args) =>
-      (args as { where: { specialty?: unknown } }).where.specialty ? 0 : 1,
-    );
+    // One priced service chosen in the onboarding, allowed by a current education.
+    prismaMock.studentServiceChoice.findMany.mockResolvedValue([
+      { serviceReference: allowedService.reference },
+    ]);
+    eligibleServicesMock.mockResolvedValue([allowedService]);
     prismaMock.$transaction.mockImplementation(async (callback) =>
       callback(prismaMock),
     );
@@ -647,12 +663,12 @@ describe('Student profile routes', () => {
 
   it('hides visible profiles with ineligible specialties', async () => {
     prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
-    prismaMock.studentSpecialty.count.mockResolvedValue(1);
+    eligibleServicesMock.mockResolvedValue([]);
     const response = await request(createTestApp()).get(
       `/api/users/${userMock.id}/student-profile`,
     );
     expect(response.status).toBe(404);
-    expect(prismaMock.studentSpecialty.count).toHaveBeenCalled();
+    expect(eligibleServicesMock).toHaveBeenCalled();
   });
   it.each([null, new Date('2020-01-01')])(
     'hides public student profiles without an adult owner: %p',
@@ -722,7 +738,7 @@ describe('Student profile routes', () => {
         travelRadiusKm: null,
         domainId: null,
       });
-      prismaMock.studentSpecialty.count.mockResolvedValue(0);
+      prismaMock.studentServiceChoice.findMany.mockResolvedValue([]);
       prismaMock.studentVerification.findFirst.mockResolvedValue(null);
 
       const response = await publish();
@@ -736,7 +752,6 @@ describe('Student profile routes', () => {
           'city',
           'travelRadiusKm',
           'description',
-          'domain',
           'specialty',
           'verification',
         ],
@@ -745,12 +760,21 @@ describe('Student profile routes', () => {
     });
 
     it('refuses a profile whose services are no longer allowed', async () => {
-      prismaMock.studentSpecialty.count.mockResolvedValue(1);
+      eligibleServicesMock.mockResolvedValue([]);
 
       const response = await publish();
 
       expect(response.status).toBe(409);
       expect(response.body.missing).toEqual(['specialtyEligibility']);
+    });
+
+    it('only counts services chosen in the onboarding with a price', async () => {
+      await publish();
+
+      expect(firstCallArg(prismaMock.studentServiceChoice.findMany)).toEqual({
+        where: { studentId: userMock.id, priceCents: { not: null } },
+        select: { serviceReference: true },
+      });
     });
 
     it('refuses a pending school certificate', async () => {
