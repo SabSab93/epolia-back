@@ -15,7 +15,11 @@ import request from 'supertest';
 import { config } from '@/config/env';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { prisma } from '@/prisma/client';
-import { fillPublicationTexts } from '@root/tests/integration/publication-requirements';
+import {
+  chooseOnboardingService,
+  fillPublicationTexts,
+  removeOnboardingCatalogs,
+} from '@root/tests/integration/publication-requirements';
 import { studentEducationsRouter } from '@/modules/students/educations/student-educations.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
 import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
@@ -139,6 +143,7 @@ databaseTests(
 
     afterAll(async () => {
       jest.restoreAllMocks();
+      await removeOnboardingCatalogs();
       await prisma.$disconnect();
     });
 
@@ -822,8 +827,7 @@ databaseTests(
     }
 
     it('hides a published profile when the student role is removed', async () => {
-      await education('Test Developpement');
-      expect((await addSpecialty('Site vitrine')).status).toBe(201);
+      await chooseOnboardingService(studentId);
       await visibleProfile();
       const path = `/api/users/${studentId}/student-profile`;
       await request(app).get(path).expect(200);
@@ -840,8 +844,7 @@ databaseTests(
     ])(
       'checks account status in anonymous profile reads: %s',
       async (status) => {
-        await education('Test Developpement');
-        expect((await addSpecialty('Site vitrine')).status).toBe(201);
+        await chooseOnboardingService(studentId);
         await visibleProfile();
         await prisma.user.update({
           where: { id: studentId },
@@ -865,6 +868,11 @@ databaseTests(
         endDate: end,
       });
       expect((await addSpecialty('Site vitrine')).status).toBe(201);
+      // The public profile follows the service chosen in the onboarding.
+      await chooseOnboardingService(studentId, {
+        startDate: relativeDay(-30),
+        endDate: end,
+      });
       await visibleProfile();
       expect(
         (await request(app).get(`/api/users/${studentId}/student-profile`))

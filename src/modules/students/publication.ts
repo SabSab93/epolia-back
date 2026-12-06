@@ -7,15 +7,16 @@ import {
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import { isAdult } from '@/modules/auth/age';
-import { eligibleSpecialtyWhere } from '@/modules/students/eligibility';
+import { eligibleCatalogServices } from '@/modules/students/service-choices/student-service-choices';
 import {
   certificateCoverage,
   readCertificateContext,
 } from '@/modules/students/verifications/student-verification-validity';
 
 // What the profile still lacks to be published, as shown on the profile page:
-// name, city and radius, "about me", priced services allowed by a current
-// education, and a valid school certificate. Empty when it can be public.
+// name, city and radius, "about me", priced services chosen in the onboarding
+// and allowed by a current education, and a valid school certificate. Empty
+// when it can be public.
 export async function findPublicationGaps(
   tx: Prisma.TransactionClient,
   profile: StudentProfile,
@@ -32,24 +33,29 @@ export async function findPublicationGaps(
   if (!userProfile?.city?.trim()) gaps.push('city');
   if (profile.travelRadiusKm === null) gaps.push('travelRadiusKm');
   if (!profile.description?.trim()) gaps.push('description');
-  if (!profile.domainId) gaps.push('domain');
 
-  const specialties = await tx.studentSpecialty.count({
-    where: { studentId },
+  // Services and prices chosen in the onboarding (catalog "hors Cesu").
+  // `student_specialties` belongs to the former catalog and is not read here.
+  const pricedChoices = await tx.studentServiceChoice.findMany({
+    where: { studentId, priceCents: { not: null } },
+    select: { serviceReference: true },
   });
-  if (specialties === 0) {
+  if (pricedChoices.length === 0) {
     gaps.push('specialty');
-  } else if (profile.domainId) {
-    // A specialty stops being allowed when the education behind it ends.
-    const ineligible = await tx.studentSpecialty.count({
-      where: {
-        studentId,
-        specialty: {
-          NOT: eligibleSpecialtyWhere(studentId, profile.domainId),
-        },
-      },
-    });
-    if (ineligible > 0) gaps.push('specialtyEligibility');
+  } else {
+    // A service stops being allowed when the education behind it ends.
+    const allowed = new Set(
+      (await eligibleCatalogServices(tx, studentId)).map(
+        (service) => service.reference,
+      ),
+    );
+    if (
+      pricedChoices.some(
+        ({ serviceReference }) => !allowed.has(serviceReference),
+      )
+    ) {
+      gaps.push('specialtyEligibility');
+    }
   }
 
   const now = new Date();

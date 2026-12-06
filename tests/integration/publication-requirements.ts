@@ -22,59 +22,95 @@ export async function fillPublicationTexts(studentId: string) {
   });
 }
 
-// Everything a profile needs to be public except its status and its school
-// certificate: the texts, plus one priced service allowed by a current
-// education. Uses the profile's domain. Returns the catalog rows it created,
-// for removePublicationCatalog.
-export async function meetPublicationRequirements(studentId: string) {
-  await fillPublicationTexts(studentId);
-  const { domainId } = await prisma.studentProfile.findUniqueOrThrow({
-    where: { userId: studentId },
-    select: { domainId: true },
-  });
-  if (!domainId) throw new Error('Choose the profile domain first');
+// One "hors Cesu" service seeded by the migrations.
+const serviceReference = 192;
+// Programs created here, removed by removeOnboardingCatalogs.
+const createdOffers: string[] = [];
 
-  const specialty = await prisma.specialty.create({
-    data: { domainId, label: `Test publication ${randomUUID()}` },
-  });
-  const studyField = await prisma.studyField.create({
+// The onboarding's service step: a current catalog education whose program
+// allows one service, and that service chosen with a price. Returns the
+// campus/program it created, for removePublicationCatalog.
+export async function chooseOnboardingService(
+  studentId: string,
+  dates: { startDate?: Date; endDate?: Date | null } = {},
+) {
+  const offerId = randomUUID();
+  await prisma.educationDirectoryCampus.create({
     data: {
-      label: `Test publication ${randomUUID()}`,
-      specialties: { create: { specialtyId: specialty.id } },
+      id: offerId,
+      label: 'Test publication campus',
+      city: 'Grenoble',
+      searchKey: `test publication ${offerId}`,
+      inGrenobleArea: true,
+      offers: { create: { id: offerId, label: 'Formation de test' } },
     },
   });
+  await prisma.offerServiceCandidate.create({
+    data: { offerId, serviceReference },
+  });
+  createdOffers.push(offerId);
   await prisma.studentEducation.create({
     data: {
       studentId,
-      studyFieldId: studyField.id,
+      source: 'CATALOG',
+      catalogOfferId: offerId,
+      catalogCampusId: offerId,
       title: 'Formation de test',
-      startDate: new Date(Date.now() - 100 * dayMs),
-      endDate: new Date(Date.now() + 300 * dayMs),
+      school: 'Test School',
+      startDate: dates.startDate ?? new Date(Date.now() - 100 * dayMs),
+      endDate:
+        dates.endDate === undefined
+          ? new Date(Date.now() + 300 * dayMs)
+          : dates.endDate,
     },
   });
-  await prisma.studentSpecialty.create({
+  await prisma.studentServiceChoice.create({
     data: {
       studentId,
-      specialtyId: specialty.id,
+      serviceReference,
       pricingType: PricingType.HOURLY,
       priceCents: 1800,
     },
   });
-  return { specialtyId: specialty.id, studyFieldId: studyField.id };
+  return { offerId };
 }
 
-// Lets a test delete its domain afterwards (specialties restrict it).
+// Everything a profile needs to be public except its status and its school
+// certificate: the texts and one priced service chosen in the onboarding and
+// allowed by a current education.
+export async function meetPublicationRequirements(studentId: string) {
+  await fillPublicationTexts(studentId);
+  return chooseOnboardingService(studentId);
+}
+
+// Removes every program chooseOnboardingService created in this test file,
+// with the educations that point to it. Call it in afterAll.
+export async function removeOnboardingCatalogs() {
+  const offerIds = createdOffers.splice(0);
+  await prisma.studentEducation.deleteMany({
+    where: { catalogOfferId: { in: offerIds } },
+  });
+  await prisma.offerServiceCandidate.deleteMany({
+    where: { offerId: { in: offerIds } },
+  });
+  await prisma.educationDirectoryCampus.deleteMany({
+    where: { id: { in: offerIds } },
+  });
+}
+
+// Removes what chooseOnboardingService created.
 export async function removePublicationCatalog(
   studentId: string,
-  created: { specialtyId: string; studyFieldId: string },
+  created: { offerId: string },
 ) {
-  await prisma.studentSpecialty.deleteMany({ where: { studentId } });
+  await prisma.studentServiceChoice.deleteMany({ where: { studentId } });
   await prisma.studentEducation.deleteMany({
-    where: { studentId, studyFieldId: created.studyFieldId },
+    where: { studentId, catalogOfferId: created.offerId },
   });
-  await prisma.studyFieldSpecialty.deleteMany({
-    where: { studyFieldId: created.studyFieldId },
+  await prisma.offerServiceCandidate.deleteMany({
+    where: { offerId: created.offerId },
   });
-  await prisma.studyField.delete({ where: { id: created.studyFieldId } });
-  await prisma.specialty.delete({ where: { id: created.specialtyId } });
+  await prisma.educationDirectoryCampus.delete({
+    where: { id: created.offerId },
+  });
 }

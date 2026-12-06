@@ -19,7 +19,10 @@ import {
   parisDate,
 } from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
-import { meetPublicationRequirements } from '@root/tests/integration/publication-requirements';
+import {
+  meetPublicationRequirements,
+  removeOnboardingCatalogs,
+} from '@root/tests/integration/publication-requirements';
 
 jest.mock('@/prisma/client', () =>
   jest.requireActual('@root/tests/integration/test-database'),
@@ -64,6 +67,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
 
   afterAll(async () => {
     jest.restoreAllMocks();
+    await removeOnboardingCatalogs();
     await prisma.$disconnect();
   });
 
