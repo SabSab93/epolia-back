@@ -10,6 +10,7 @@ export const maxLength = {
   phone: 20,
   photoUrl: 2048,
   profileTitle: 100,
+  directorySearch: 100,
   profileDescription: 2000,
   educationText: 150, // education title, school, level
   pricingDetails: 500,

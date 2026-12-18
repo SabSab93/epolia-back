@@ -16,9 +16,14 @@ const key = createHmac('sha256', config.jwtSecret)
   .update('student-directory-v1')
   .digest();
 
-export function directoryCursor({ firstName, studentId }: Position) {
+export function directoryCursor(
+  { firstName, studentId }: Position,
+  query: string,
+) {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
+  // A continuation is valid only for the same normalized search.
+  cipher.setAAD(Buffer.from(query));
   const data = cipher.update(JSON.stringify({ firstName, studentId }), 'utf8');
   return Buffer.concat([
     iv,
@@ -28,7 +33,10 @@ export function directoryCursor({ firstName, studentId }: Position) {
   ]).toString('base64url');
 }
 
-export function readDirectoryCursor(value: unknown): Position | undefined {
+export function readDirectoryCursor(
+  value: unknown,
+  query: string,
+): Position | undefined {
   if (value === undefined) return;
   const invalid = new AppError(
     400,
@@ -45,6 +53,7 @@ export function readDirectoryCursor(value: unknown): Position | undefined {
   if (data.length <= 28 || data.toString('base64url') !== value) throw invalid;
   try {
     const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
+    cipher.setAAD(Buffer.from(query));
     cipher.setAuthTag(data.subarray(-16));
     const decoded = Buffer.concat([
       cipher.update(data.subarray(12, -16)),
