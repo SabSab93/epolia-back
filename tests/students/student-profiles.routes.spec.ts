@@ -676,6 +676,40 @@ describe('Student profile routes', () => {
     expect(response.status).toBe(404);
   });
 
+  it('keeps an expired certificate covered during a timely pending renewal', async () => {
+    const day = 86_400_000;
+    const now = Date.now();
+    prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
+    prismaMock.studentVerification.findFirst
+      .mockResolvedValueOnce({
+        status: VerificationStatus.PENDING,
+        createdAt: new Date(now - 5 * day),
+      })
+      .mockResolvedValueOnce({
+        status: VerificationStatus.APPROVED,
+        validFrom: new Date(now - 360 * day),
+        validUntil: new Date(now - 32 * day),
+        reminderOn: new Date(now - 63 * day),
+        renewalDeadline: new Date(now - 2 * day),
+      });
+    const response = await request(createTestApp()).get(
+      `/api/users/${userMock.id}/student-profile`,
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it('hides the entire profile when just one priced choice loses eligibility', async () => {
+    prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
+    prismaMock.studentServiceChoice.findMany.mockResolvedValue([
+      { serviceReference: allowedService.reference },
+      { serviceReference: 193 },
+    ]);
+    const response = await request(createTestApp()).get(
+      `/api/users/${userMock.id}/student-profile`,
+    );
+    expect(response.status).toBe(404);
+  });
+
   it('hides visible profiles with ineligible specialties', async () => {
     prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
     eligibleServicesMock.mockResolvedValue([]);
