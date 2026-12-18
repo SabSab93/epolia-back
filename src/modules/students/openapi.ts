@@ -356,12 +356,13 @@ export const studentsPaths = {
   '/api/users/{userId}/student-profile': {
     get: {
       summary: 'Get a student profile by user id',
+      security: [],
       tags: ['StudentProfile'],
       parameters: [{ $ref: '#/components/parameters/UserId' }],
       responses: {
         200: {
           description:
-            'Student profile found. publicIdentity is omitted without a previously confirmed snapshot.',
+            'Student profile found. publicIdentity and priced services are included only for a confirmed public identity.',
           content: {
             'application/json': {
               schema: { $ref: '#/components/schemas/PublicStudentProfile' },
