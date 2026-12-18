@@ -30,7 +30,7 @@ function asOffer(row: DirectoryRow, track = false) {
   };
 }
 
-function hasFullStackTrack(row: DirectoryRow) {
+function hasFullStackTrack(row: Pick<DirectoryRow, 'id' | 'rncp'>) {
   return row.id === fullStackCourse && row.rncp === '40363';
 }
 
@@ -85,6 +85,33 @@ export async function getCampusOffers(campusId: string) {
       detail: [offer.detail, reference].filter(Boolean).join(' · '),
     };
   });
+}
+
+// A saved enrollment can outlive an offer in the directory. The specific
+// full-stack track is backed by the general course, not a separate row.
+export async function currentCatalogOfferIds(
+  db: Prisma.TransactionClient,
+  ids: string[],
+) {
+  const requested = new Set(ids);
+  const rows = await db.educationDirectoryOffer.findMany({
+    where: {
+      id: {
+        in: [...requested].map((id) =>
+          id === fullStackTrack ? fullStackCourse : id,
+        ),
+      },
+      campus: { inGrenobleArea: true },
+    },
+    select: { id: true, rncp: true },
+  });
+  const active = new Set<string>();
+  for (const row of rows) {
+    if (requested.has(row.id)) active.add(row.id);
+    if (requested.has(fullStackTrack) && hasFullStackTrack(row))
+      active.add(fullStackTrack);
+  }
+  return active;
 }
 
 export async function getCatalogOffer(
