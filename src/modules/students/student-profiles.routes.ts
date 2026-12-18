@@ -1,3 +1,7 @@
+import {
+  pricedServices,
+  publicServices,
+} from '@/modules/students/directory/directory-services';
 import { readDirectoryCursor } from '@/modules/students/directory/directory-cursor';
 import { readDirectoryPage } from '@/modules/students/directory/student-directory';
 import { AccountStatus, Prisma, ProfileStatus } from '@prisma/client';
@@ -229,7 +233,12 @@ studentProfilesRouter.get(
           },
         });
         return {
-          ...(identity && { publicIdentity: identity }),
+          ...(identity && {
+            publicIdentity: identity,
+            services: publicServices(
+              await pricedServices(tx, [profile.userId]),
+            ),
+          }),
           userId: profile.userId,
           domainId: profile.domainId,
           title: profile.title,

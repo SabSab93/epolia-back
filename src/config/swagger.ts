@@ -437,6 +437,7 @@ export const swaggerDocument = {
           {
             type: 'object',
             properties: {
+              services: { $ref: '#/components/schemas/PublicStudentServices' },
               publicIdentity: {
                 $ref: '#/components/schemas/StudentPublicIdentity',
               },

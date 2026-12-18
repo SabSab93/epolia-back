@@ -287,6 +287,7 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
       'domainId',
       'publicIdentity',
       'serviceSelectionRevision',
+      'services',
       'status',
       'title',
       'updatedAt',
