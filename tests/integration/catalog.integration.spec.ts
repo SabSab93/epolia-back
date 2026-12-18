@@ -128,6 +128,7 @@ databaseTests(
       await prisma.user.create({
         data: {
           id: studentId,
+          emailVerifiedAt: new Date(),
           birthDate: new Date('2000-01-01'),
           roles: {
             create: [{ role: UserRole.STUDENT }, { role: UserRole.CUSTOMER }],
@@ -1173,7 +1174,10 @@ databaseTests(
       const row = await education('Test Developpement');
       await addSpecialty('Site vitrine');
       const customer = await prisma.user.create({
-        data: { birthDate: new Date('2000-01-01') },
+        data: {
+          emailVerifiedAt: new Date(),
+          birthDate: new Date('2000-01-01'),
+        },
       });
       const mission = await prisma.mission.create({
         data: {
@@ -1458,7 +1462,10 @@ databaseTests(
         });
       expect(offer.status).toBe(201);
       const customer = await prisma.user.create({
-        data: { birthDate: new Date('2000-01-01') },
+        data: {
+          emailVerifiedAt: new Date(),
+          birthDate: new Date('2000-01-01'),
+        },
       });
       const mission = await prisma.mission.create({
         data: {

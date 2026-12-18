@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import {
   getStudentProfile,
   lockStudentProfile,
@@ -114,7 +114,7 @@ async function assertNoOverlap(
 
 studentAvailabilitiesRouter.get(
   '/student-availabilities/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const from = parseInstant(request.query.from, 'from');
@@ -142,7 +142,7 @@ studentAvailabilitiesRouter.get(
 
 studentAvailabilitiesRouter.post(
   '/student-availabilities/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const startsAt = parseInstant(request.body?.startsAt, 'startsAt');
@@ -175,7 +175,7 @@ studentAvailabilitiesRouter.post(
 
 studentAvailabilitiesRouter.patch(
   '/student-availabilities/:availabilityId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const id = parseAvailabilityId(request.params.availabilityId);
@@ -218,7 +218,7 @@ studentAvailabilitiesRouter.patch(
 
 studentAvailabilitiesRouter.delete(
   '/student-availabilities/:availabilityId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const id = parseAvailabilityId(request.params.availabilityId);

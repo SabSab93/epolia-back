@@ -28,6 +28,8 @@ jest.mock('@/prisma/client', () =>
   jest.requireActual('@root/tests/integration/test-database'),
 );
 
+jest.mock('@/modules/auth/email/email', () => ({ sendEmail: jest.fn() }));
+
 const registrationTermsVersion = 'terms-test-v1';
 const testRegistration = {
   password: 'password123',
@@ -135,12 +137,22 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
         .get('/api/auth/me')
         .set('Authorization', `Bearer ${registered.body.accessToken}`);
       expect(me.status).toBe(200);
+      expect(me.body.verificationRetryAfterSeconds).toBeGreaterThan(0);
       expect(me.body).not.toHaveProperty('birthDate');
       const login = await request(app)
         .post('/api/auth/login')
         .send({ email, password: testRegistration.password });
       expect(login.status).toBe(200);
       const authorization = `Bearer ${login.body.accessToken}`;
+      await request(app)
+        .get('/api/user-profiles/me')
+        .set('Authorization', authorization)
+        .expect(403)
+        .expect(({ body }) => expect(body.code).toBe('EMAIL_NOT_VERIFIED'));
+      await prisma.user.update({
+        where: { email },
+        data: { emailVerifiedAt: new Date() },
+      });
       const acceptance = await request(app)
         .get('/api/auth/terms-acceptance')
         .set('Authorization', authorization);
@@ -233,6 +245,10 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
         role,
       });
     expect(registered.status).toBe(201);
+    await prisma.user.update({
+      where: { id: registered.body.user.id },
+      data: { emailVerifiedAt: new Date() },
+    });
     return registered;
   }
 

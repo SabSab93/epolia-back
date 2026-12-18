@@ -21,7 +21,10 @@ import { AppError } from '@/errors/app-error';
 import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
 import { getAuthUser } from '@/modules/auth/auth-user';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import {
+  requireAuth,
+  requireAuthAllowUnverified,
+} from '@/modules/auth/auth.middleware';
 import { requireStudent } from '@/modules/students/require-student';
 import {
   detectedDocumentReason,
@@ -201,7 +204,7 @@ async function prepareApprovedDates(
 
 studentVerificationsRouter.post(
   '/student-verifications',
-  requireAuthAllowUnverified,
+  requireAuth,
   studentDocumentRateLimit,
   (request, response, next) => {
     requireStudent(response);
@@ -256,7 +259,7 @@ studentVerificationsRouter.post(
 
 studentVerificationsRouter.get(
   '/student-verifications/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const student = requireStudent(response);
     const profile = await prisma.studentProfile.findUnique({

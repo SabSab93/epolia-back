@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import { lockStudentProfile } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
 import {
@@ -47,7 +47,7 @@ function cleanCoordinate(
 
 userProfilesRouter.post(
   '/user-profiles',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = getAuthUser(response);
     const body = request.body || {};
@@ -97,7 +97,7 @@ userProfilesRouter.post(
 
 userProfilesRouter.get(
   '/user-profiles/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const authUser = getAuthUser(response);
 
@@ -117,7 +117,7 @@ userProfilesRouter.get(
 
 userProfilesRouter.get(
   '/users/:userId/profile',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const { id: userId } = getAuthUser(response);
     if (request.params.userId !== userId) throw profileNotFound();
@@ -140,7 +140,7 @@ userProfilesRouter.get(
 
 userProfilesRouter.patch(
   '/user-profiles/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = getAuthUser(response);
     const body = request.body || {};
@@ -195,7 +195,7 @@ userProfilesRouter.patch(
 
 userProfilesRouter.delete(
   '/user-profiles/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const authUser = getAuthUser(response);
 

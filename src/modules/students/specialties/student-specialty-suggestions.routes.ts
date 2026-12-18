@@ -1,7 +1,7 @@
 import { AccountStatus, Prisma, UserRole } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import { catalogServiceDomainPrefix } from '@/modules/catalog/education-directory';
 import { getStudentProfile } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
@@ -24,7 +24,7 @@ export function suggestionNameKey(name: string) {
 
 studentSpecialtySuggestionsRouter.post(
   '/student-specialty-suggestions',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const { id: studentId } = requireStudent(response);
     const body = request.body ?? {};

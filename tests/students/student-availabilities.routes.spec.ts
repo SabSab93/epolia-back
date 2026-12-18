@@ -59,7 +59,7 @@ function userWithRoles(roles: UserRole[]) {
     email: 'student@example.com',
     birthDate: new Date('2000-01-01T00:00:00Z'),
     status: AccountStatus.ACTIVE,
-    emailVerifiedAt: null,
+    emailVerifiedAt: new Date(),
     roles: roles.map((role) => ({ role })),
   };
 }

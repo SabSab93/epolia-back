@@ -30,6 +30,7 @@ describeDatabase('Private specialty suggestions', () => {
     await prisma.user.create({
       data: {
         id,
+        emailVerifiedAt: role === UserRole.ADMIN ? null : new Date(),
         birthDate: role === UserRole.ADMIN ? null : new Date('2000-01-01'),
         roles: { create: { role } },
         ...(role === UserRole.STUDENT

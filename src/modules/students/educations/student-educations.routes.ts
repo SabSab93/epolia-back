@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { educationChanges } from '@/modules/students/educations/student-education-selection';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import {
   readPageValue,
   cleanId,
@@ -54,7 +54,7 @@ async function assertStudyField(
 
 studentEducationsRouter.get(
   '/student-educations/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const take = readPageValue(request.query.limit, 'limit', 1, 100);
@@ -78,7 +78,7 @@ studentEducationsRouter.get(
 
 studentEducationsRouter.post(
   '/student-educations',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const key = request.get('Idempotency-Key');
@@ -125,7 +125,7 @@ studentEducationsRouter.post(
 
 studentEducationsRouter.patch(
   '/student-educations/:educationId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const id = cleanId(request.params.educationId, 'educationId');
@@ -167,7 +167,7 @@ studentEducationsRouter.patch(
 
 studentEducationsRouter.delete(
   '/student-educations/:educationId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const user = requireStudent(response);
     const id = cleanId(request.params.educationId, 'educationId');

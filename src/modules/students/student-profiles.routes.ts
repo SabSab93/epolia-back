@@ -1,10 +1,7 @@
 import { AccountStatus, Prisma, ProfileStatus } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import {
-  requireAuth,
-  requireAuthAllowUnverified,
-} from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import {
   lockStudentProfile,
   removeIneligibleSpecialties,
@@ -122,7 +119,7 @@ function handleStudentProfilePrismaError(error: unknown): never {
 
 studentProfilesRouter.post(
   '/student-profiles',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = requireStudent(response);
 
@@ -161,7 +158,7 @@ studentProfilesRouter.post(
 
 studentProfilesRouter.get(
   '/student-profiles/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const authUser = requireStudent(response);
 
@@ -331,7 +328,7 @@ studentProfilesRouter.post(
 
 studentProfilesRouter.patch(
   '/student-profiles/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = requireStudent(response);
 

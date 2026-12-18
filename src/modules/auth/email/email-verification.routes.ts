@@ -1,4 +1,6 @@
+import { UserRole } from '@prisma/client';
 import { Router } from 'express';
+import { readEmail } from '@/modules/auth/new-credentials';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser, type AuthUser } from '@/modules/auth/auth-user';
 import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
@@ -32,8 +34,7 @@ emailVerificationRouter.get('/auth/verify-email', (_request, response) => {
   response.status(410).type('html').send(obsoleteLinkPage);
 });
 
-// Both routes act on the address of the signed-in account only.
-function unverifiedEmail(authUser: AuthUser) {
+function assertUnverified(authUser: AuthUser) {
   if (authUser.emailVerified) {
     throw new AppError(
       409,
@@ -41,11 +42,50 @@ function unverifiedEmail(authUser: AuthUser) {
       'Email address is already verified',
     );
   }
+}
+
+function unverifiedEmail(authUser: AuthUser) {
+  assertUnverified(authUser);
   if (!authUser.email) {
     throw new AppError(400, 'EMAIL_REQUIRED', 'Account has no email address');
   }
   return authUser.email;
 }
+
+emailVerificationRouter.patch(
+  '/auth/email-verification',
+  requireAuthAllowUnverified,
+  async (request, response) => {
+    const user = getAuthUser(response);
+    if (user.roles.includes(UserRole.ADMIN)) {
+      throw new AppError(403, 'FORBIDDEN', 'Forbidden');
+    }
+    assertUnverified(user);
+    const email = readEmail(request.body?.email);
+    if (request.body?.previousEmail !== user.email) {
+      throw new AppError(409, 'EMAIL_CHANGED', 'The account has changed');
+    }
+    if (email === user.email) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Email is unchanged');
+    }
+
+    try {
+      await sendVerificationEmail({ id: user.id, email }, user.email);
+      response.status(200).json({ email, emailVerificationSent: true });
+    } catch (error) {
+      // The correction was committed before contacting the provider. Keep
+      // the new login address and let the user retry delivery.
+      if (
+        error instanceof AppError &&
+        ['EMAIL_SERVICE_UNAVAILABLE', 'EMAIL_SEND_FAILED'].includes(error.code)
+      ) {
+        response.status(200).json({ email, emailVerificationSent: false });
+        return;
+      }
+      throw error;
+    }
+  },
+);
 
 emailVerificationRouter.post(
   '/auth/email-verification',

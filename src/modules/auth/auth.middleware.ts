@@ -21,10 +21,8 @@ export const requireAuth: RequestHandler = (request, response, next) =>
   authenticate(request, response, next, { allowUnverifiedEmail: false });
 
 /**
- * Only for setting up an account before the e-mail is confirmed: reading
- * one's own account (/auth/me, accepted terms, own profile), profile, student
- * profile, educations, specialties, availabilities, roles, e-mail confirmation.
- * Admin routes use it too until the back office is planned.
+ * Keep setup and verification available before e-mail confirmation.
+ * Admin-only routes use their separate authorization checks.
  */
 export const requireAuthAllowUnverified: RequestHandler = (
   request,
