@@ -174,7 +174,7 @@ describe('Student profile routes', () => {
 
   it('does not use a profile created after the lock missed its row', async () => {
     prismaMock.$queryRaw.mockResolvedValueOnce([]);
-    const response = await request(app)
+    const response = await request(createTestApp())
       .patch('/api/student-profiles/me')
       .set('Authorization', `Bearer ${createAccessToken()}`)
       .set('If-Student-Draft', 'true')
