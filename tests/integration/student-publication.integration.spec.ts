@@ -153,14 +153,12 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
       const writes = [
         request(app).patch(profilePath).send({ travelRadiusKm: 15 }),
         request(app).patch('/api/user-profiles/me').send({ city: 'Lyon' }),
-        request(app)
-          .post('/api/student-educations')
-          .send({
-            catalogOfferId: null,
-            title: 'Master',
-            school: 'School',
-            startDate: '2025-01-01',
-          }),
+        request(app).post('/api/student-educations').send({
+          catalogOfferId: null,
+          title: 'Master',
+          school: 'School',
+          startDate: '2025-01-01',
+        }),
         request(app)
           .put('/api/student-service-selection/me')
           .send({ revision: '0', specialtyIds: [] }),
@@ -226,6 +224,186 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
       .send({ city: 'Annecy' })
       .expect(200);
     expect(city.body.city).toBe('Annecy');
+  });
+
+  const confirmedIdentity = {
+    firstName: 'Camille',
+    lastNameInitial: 'L',
+    city: 'Grenoble',
+    travelRadiusKm: 10,
+  };
+
+  async function completeStudent() {
+    const student = await createStudentWithoutCertificate();
+    const validUntil = new Date(Date.now() + 200 * dayMs);
+    await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        status: VerificationStatus.APPROVED,
+        validFrom: new Date(Date.now() - 30 * dayMs),
+        validUntil,
+        ...certificateRenewalDates(validUntil),
+      },
+    });
+    const path = '/api/student-profiles/me';
+    const publicPath = `/api/users/${student.id}/student-profile`;
+    const auth = { Authorization: student.token };
+    return {
+      ...student,
+      auth,
+      path,
+      publicPath,
+      preview: () => request(app).get(path).set(auth).expect(200),
+      publish: (publicIdentity: unknown) =>
+        request(app)
+          .post(path + '/publish')
+          .set(auth)
+          .send({ publicIdentity }),
+      read: () => request(app).get(publicPath).expect(200),
+    };
+  }
+
+  it('exposes only the confirmed projection until withdrawal, even across a shared-account edit', async () => {
+    const student = await completeStudent();
+    const { id, auth, path } = student;
+    await prisma.userProfile.update({
+      where: { userId: id },
+      data: {
+        city: 'Grenoble (38)',
+        photoUrl: 'https://example.test/private.jpg',
+        latitude: 45,
+        longitude: 5,
+      },
+    });
+    const preview = (await student.preview()).body.publicationPreview;
+    expect(preview).toEqual(confirmedIdentity);
+    await request(app).get(student.publicPath).expect(404);
+    await student.publish(preview).expect(200);
+    const visible = (await student.read()).body;
+    expect(visible.publicIdentity).toEqual(confirmedIdentity);
+    expect(Object.keys(visible).sort()).toEqual([
+      'createdAt',
+      'description',
+      'domainId',
+      'publicIdentity',
+      'serviceSelectionRevision',
+      'status',
+      'title',
+      'updatedAt',
+      'userId',
+    ]);
+    const other = await createStudentWithoutCertificate();
+    await request(app)
+      .get(`/api/users/${id}/profile`)
+      .set('Authorization', other.token)
+      .expect(404);
+    const own = await request(app)
+      .get('/api/user-profiles/me')
+      .set(auth)
+      .expect(200);
+    expect(own.body.lastName).toBe('Laurent');
+    expect((await student.preview()).body).not.toHaveProperty(
+      'publicationPreview',
+    );
+    await request(app)
+      .patch('/api/user-profiles/me')
+      .set(auth)
+      .send({ firstName: 'Alex', lastName: 'Évrard', city: 'Ajaccio (2A)' })
+      .expect(200);
+    await request(app)
+      .patch(path)
+      .set(auth)
+      .send({ travelRadiusKm: 15 })
+      .expect(200);
+    expect((await student.read()).body.publicIdentity).toEqual(
+      confirmedIdentity,
+    );
+    await request(app)
+      .post(path + '/unpublish')
+      .set(auth)
+      .expect(200);
+    await request(app).get(student.publicPath).expect(404);
+    expect(
+      await prisma.studentPublicIdentity.findUnique({
+        where: { studentId: id },
+      }),
+    ).toBeNull();
+    const latest = (await student.preview()).body.publicationPreview;
+    expect(latest).toEqual({
+      firstName: 'Alex',
+      lastNameInitial: 'É',
+      city: 'Ajaccio',
+      travelRadiusKm: 15,
+    });
+    await student.publish(latest).expect(200);
+    expect((await student.read()).body.publicIdentity).toEqual(latest);
+    await request(app).delete('/api/user-profiles/me').set(auth).expect(204);
+    expect(
+      await prisma.studentPublicIdentity.findUnique({
+        where: { studentId: id },
+      }),
+    ).toBeNull();
+    await request(app).get(student.publicPath).expect(404);
+  });
+
+  it('refuses a stale or expanded confirmation and blocks free text even for older clients', async () => {
+    const student = await completeStudent();
+    const before = (await student.preview()).body.publicationPreview;
+    const where = { userId: student.id };
+    await prisma.userProfile.update({ where, data: { city: 'Lyon (69)' } });
+    for (const identity of [
+      before,
+      { ...before, city: 'Lyon', lastName: 'Laurent' },
+      null,
+    ]) {
+      const result = await student.publish(identity).expect(409);
+      expect(result.body.code).toBe('PUBLIC_IDENTITY_CHANGED');
+    }
+    await prisma.userProfile.update({
+      where,
+      data: { city: '12 rue Exemple, Lyon (69)' },
+    });
+    const current = (await student.preview()).body;
+    expect(current).not.toHaveProperty('publicationPreview');
+    expect(current.missing).toEqual(['citySelection']);
+    await request(app)
+      .post(student.path + '/publish')
+      .set(student.auth)
+      .expect(409);
+    await request(app).get(student.publicPath).expect(404);
+    expect(
+      await prisma.studentPublicIdentity.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(0);
+  });
+
+  it('does not backfill existing publications, including on automatic recovery or a repeated publish', async () => {
+    const student = await completeStudent();
+    const where = { userId: student.id };
+    await prisma.studentProfile.update({ where, data: { status: 'VISIBLE' } });
+    await prisma.userProfile.update({ where, data: { city: 'legacy text' } });
+    await student.publish(confirmedIdentity).expect(200);
+    expect((await student.read()).body).not.toHaveProperty('publicIdentity');
+    await prisma.userProfile.update({ where, data: { city: null } });
+    await request(app).get(student.publicPath).expect(404);
+    await prisma.userProfile.update({ where, data: { city: 'Grenoble' } });
+    expect((await student.read()).body).not.toHaveProperty('publicIdentity');
+  });
+
+  it('deletes the snapshot on any return to draft before a legacy republication', async () => {
+    const student = await completeStudent();
+    await student.publish(confirmedIdentity).expect(200);
+    await request(app)
+      .patch(student.path)
+      .set(student.auth)
+      .send({ status: 'DRAFT' })
+      .expect(200);
+    await request(app)
+      .post(student.path + '/publish')
+      .set(student.auth)
+      .expect(200);
+    expect((await student.read()).body).not.toHaveProperty('publicIdentity');
   });
 
   it('publishes only a complete profile, then shows it and its visible portfolio to everyone until unpublished', async () => {

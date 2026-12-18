@@ -206,6 +206,8 @@ model UserProfile {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  publicIdentity StudentPublicIdentity?
+
   @@map("user_profiles")
 }
 
@@ -294,9 +296,25 @@ model StudentProfile {
   dac7ReportLines Dac7ReportLine[]
   verifications   StudentVerification[]
   specialtySuggestions StudentSpecialtySuggestion[]
+  publicIdentity StudentPublicIdentity?
 
   @@index([domainId])
   @@map("student_profiles")
+}
+
+/// Only the four values explicitly confirmed when publishing a draft.
+model StudentPublicIdentity {
+  studentId       String   @id @map("student_id") @db.Uuid
+  firstName       String   @map("first_name")
+  lastNameInitial String   @map("last_name_initial")
+  city            String
+  travelRadiusKm  Int      @map("travel_radius_km")
+  confirmedAt     DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(6)
+
+  student StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade, map: "public_identity_student_fk")
+  owner   UserProfile    @relation(fields: [studentId], references: [userId], onDelete: Cascade, map: "public_identity_owner_fk")
+
+  @@map("student_public_identities")
 }
 
 model StudentTaxProfile {

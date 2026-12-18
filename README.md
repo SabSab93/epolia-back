@@ -82,6 +82,14 @@ Envoyer `If-Student-Draft: true` uniquement pour les sauvegardes automatiques de
 
 Le serveur vérifie le statut sous le verrou utilisé par la publication. Il répond `409 STUDENT_PROFILE_NOT_DRAFT` si le profil est visible ou suspendu. Conserver alors la saisie et attendre une action volontaire. Une autre valeur de cet en-tête est invalide. Son absence conserve le comportement habituel et les contrôles d’accès de la route. Si le profil étudiant est absent, créer d’abord le brouillon avec `POST /api/student-profiles`.
 
+### Identité publique de l’étudiant
+
+Les routes propriétaires `GET /api/user-profiles/me` et `GET /api/users/:userId/profile` restent réservées au titulaire. Pour un brouillon complet, `GET /api/student-profiles/me` fournit `publicationPreview`. Présenter ces valeurs avant le clic puis renvoyer cet objet sous la clé `publicIdentity` à `POST /api/student-profiles/me/publish`. En cas de conflit, relire les informations et attendre une nouvelle confirmation.
+
+Seul `GET /api/users/:userId/student-profile` peut exposer `publicIdentity` après les contrôles de visibilité. La réponse contient alors le prénom, une initiale, le nom de la commune et le rayon en kilomètres confirmés ensemble. Les routes du portfolio gardent leur projection propre. Une publication antérieure ou sans confirmation conserve le format sans identité. Les changements du compte ne remplacent jamais les valeurs publiées. Un retrait, même automatique, ou la suppression du profil commun efface la copie. Pour la modifier, retirer le profil puis le republier.
+
+Appliquer la migration `20261218110000_confirm_student_public_identity` avant le démarrage de cette version. Elle ne recopie aucune donnée existante. Le contrôle des communes utilise une copie locale du [référentiel de l’API Découpage administratif](https://geo.api.gouv.fr/communes?fields=nom,codeDepartement,codesPostaux&format=json) récupérée le 18 décembre 2026. Pour l’actualiser, exécuter `node scripts/refresh-french-cities.mjs`, vérifier les changements et mettre à jour la date. Aucune saisie personnelle ne part vers le référentiel.
+
 ### Suggestions étudiantes
 
 Le [cadrage des suggestions de catalogue](CATALOG_SUGGESTIONS.md) distingue les signalements privés des modifications du catalogue officiel.

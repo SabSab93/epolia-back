@@ -6,6 +6,10 @@ import {
   type StudentProfile,
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
+import {
+  publicationPreview,
+  referenceCity,
+} from '@/modules/students/public-identity';
 import { isAdult } from '@/modules/auth/age';
 import { eligibleCatalogServices } from '@/modules/students/service-choices/student-service-choices';
 import {
@@ -17,10 +21,10 @@ import {
 // name, city and radius, "about me", priced services chosen in the onboarding
 // and allowed by a current education, and a valid school certificate. Empty
 // when it can be public.
-export async function findPublicationGaps(
+export async function readPublication(
   tx: Prisma.TransactionClient,
   profile: StudentProfile,
-): Promise<string[]> {
+) {
   const studentId = profile.userId;
   const gaps: string[] = [];
 
@@ -29,8 +33,15 @@ export async function findPublicationGaps(
     select: { firstName: true, lastName: true, city: true },
   });
   if (!userProfile?.firstName.trim()) gaps.push('firstName');
-  if (!userProfile?.lastName?.trim()) gaps.push('lastName');
+  const draft = profile.status === ProfileStatus.DRAFT;
+  if (
+    !userProfile?.lastName?.trim() ||
+    (draft && !/\p{L}/u.test(userProfile.lastName))
+  )
+    gaps.push('lastName');
+  const city = draft ? referenceCity(userProfile?.city) : undefined;
   if (!userProfile?.city?.trim()) gaps.push('city');
+  else if (draft && !city) gaps.push('citySelection');
   if (profile.travelRadiusKm === null) gaps.push('travelRadiusKm');
   if (!profile.description?.trim()) gaps.push('description');
 
@@ -64,7 +75,11 @@ export async function findPublicationGaps(
     gaps.push('verification');
   }
 
-  return gaps;
+  const preview =
+    draft && !gaps.length
+      ? publicationPreview(userProfile, city, profile.travelRadiusKm)
+      : null;
+  return { missing: gaps, preview };
 }
 
 // The one rule for showing a student to others: every public route about a
@@ -96,7 +111,7 @@ export async function getPublicStudentProfile(
   // A published profile can lose a requirement later (certificate expired,
   // education ended, text cleared): it is then hidden until it is met again.
   // Its owner sees what is missing with GET /student-profiles/me.
-  if ((await findPublicationGaps(tx, profile)).length > 0) throw notFound;
+  if ((await readPublication(tx, profile)).missing.length > 0) throw notFound;
 
   return profile;
 }
