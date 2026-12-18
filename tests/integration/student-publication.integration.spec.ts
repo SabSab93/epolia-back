@@ -407,6 +407,44 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
     expect((await student.read()).body).not.toHaveProperty('publicIdentity');
   });
 
+  it.each(['PENDING', 'REJECTED'] as const)(
+    'blocks direct publication with only a %s certificate even when the enrollment matches',
+    async (status) => {
+      const { id, token } = await createStudentWithoutCertificate();
+      const education = await prisma.studentEducation.findFirstOrThrow({
+        where: { studentId: id },
+      });
+      const validUntil = new Date(Date.now() + 200 * dayMs);
+      await prisma.studentVerification.create({
+        data: {
+          studentId: id,
+          educationId: education.id,
+          catalogOfferId: offerId,
+          status,
+          validFrom: new Date(Date.now() - 30 * dayMs),
+          validUntil,
+          ...certificateRenewalDates(validUntil),
+        },
+      });
+      const path = '/api/student-profiles/me';
+      const auth = { Authorization: token };
+      const preview = await request(app).get(path).set(auth).expect(200);
+      expect(preview.body.publicationPreview).toBeFalsy();
+      const refused = await request(app)
+        .post(path + '/publish')
+        .set(auth)
+        .send({ publicIdentity: confirmedIdentity })
+        .expect(409);
+      expect(refused.body.missing).toEqual(['verification']);
+      await request(app)
+        .get('/api/users/' + id + '/student-profile')
+        .expect(404);
+      expect((await request(app).get(path).set(auth)).body.status).toBe(
+        'DRAFT',
+      );
+    },
+  );
+
   it('publishes only a complete profile, then shows it and its visible portfolio to everyone until unpublished', async () => {
     const student = await createStudentWithoutCertificate();
     const profilePath = `/api/users/${student.id}/student-profile`;

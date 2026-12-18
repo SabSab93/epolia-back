@@ -64,27 +64,30 @@ database('Public directory projection', () => {
     ).rejects.toMatchObject({ code: 'STUDENT_PROFILE_NOT_FOUND' });
   });
 
-  it('keeps only the approved catalog title while a renewal is pending', async () => {
+  it('hides the card after the renewal month unless a timely renewal is still under review', async () => {
     const { id, offerId } = await directoryStudent('Alice');
     const enrollment = await prisma.studentEducation.findFirstOrThrow({
       where: { studentId: id },
     });
-    const validUntil = new Date(Date.now() - 3 * 86400000);
+    const day = 86_400_000;
+    const validUntil = new Date(Date.now() - 35 * day);
+    const dates = certificateRenewalDates(validUntil);
     await prisma.studentVerification.updateMany({
       where: { studentId: id },
       data: {
         educationId: enrollment.id,
         catalogOfferId: offerId,
-        validFrom: new Date(Date.now() - 100 * 86400000),
+        validFrom: new Date(Date.now() - 100 * day),
         validUntil,
-        ...certificateRenewalDates(validUntil),
-        createdAt: new Date(Date.now() - 10 * 86400000),
+        ...dates,
+        createdAt: new Date(Date.now() - 90 * day),
       },
     });
-    await prisma.studentVerification.create({
-      data: { studentId: id, status: 'PENDING' },
-    });
-    const [student] = (await batch()).results;
+    const cardAfterDeadline = async (days: number) => {
+      const now = new Date(dates.renewalDeadline.getTime() + days * day);
+      return (await readDirectoryBatch(prisma, undefined, now)).results[0];
+    };
+    const student = await cardAfterDeadline(0);
     expect(student?.education).toBe(enrollment.title);
     expect(Object.keys(student!).sort()).toEqual([
       'education',
@@ -92,6 +95,17 @@ database('Public directory projection', () => {
       'services',
       'userId',
     ]);
+    expect(await cardAfterDeadline(1)).toBeNull();
+
+    await prisma.studentVerification.create({
+      data: {
+        studentId: id,
+        status: 'PENDING',
+        createdAt: dates.renewalDeadline,
+      },
+    });
+    expect(await cardAfterDeadline(1)).toEqual(student);
+    expect(await cardAfterDeadline(31)).toBeNull();
   });
 
   it('omits unrelated, changed and free-text enrollments without hiding eligible students', async () => {
