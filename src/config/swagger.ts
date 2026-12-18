@@ -417,6 +417,12 @@ export const swaggerDocument = {
                 publicIdentity: {
                   $ref: '#/components/schemas/StudentPublicIdentity',
                 },
+                education: {
+                  type: 'string',
+                  minLength: 1,
+                  description:
+                    'Catalog title linked to the approved certificate covering the public profile, including renewal coverage. Omitted without a reliable link.',
+                },
                 services: {
                   $ref: '#/components/schemas/PublicStudentServices',
                 },

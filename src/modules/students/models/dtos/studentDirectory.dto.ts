@@ -11,6 +11,7 @@ export interface IPublicServiceDto {
 export interface IStudentResultDto {
   userId: string;
   publicIdentity: IPublicIdentityDto;
+  education?: string;
   services: IPublicServiceDto[];
 }
 
