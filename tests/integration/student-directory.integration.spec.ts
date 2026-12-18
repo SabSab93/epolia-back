@@ -1,5 +1,6 @@
 import { prisma } from '@/prisma/client';
 import { readDirectoryBatch } from '@/modules/students/directory/student-directory';
+import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
 import { getPublicStudentProfile } from '@/modules/students/publication';
 import {
   directoryStudent,
@@ -61,6 +62,81 @@ database('Public directory projection', () => {
     await expect(
       getPublicStudentProfile(prisma, missing),
     ).rejects.toMatchObject({ code: 'STUDENT_PROFILE_NOT_FOUND' });
+  });
+
+  it('hides the card after the renewal month unless a timely renewal is still under review', async () => {
+    const { id, offerId } = await directoryStudent('Alice');
+    const enrollment = await prisma.studentEducation.findFirstOrThrow({
+      where: { studentId: id },
+    });
+    const day = 86_400_000;
+    const validUntil = new Date(Date.now() - 35 * day);
+    const dates = certificateRenewalDates(validUntil);
+    await prisma.studentVerification.updateMany({
+      where: { studentId: id },
+      data: {
+        educationId: enrollment.id,
+        catalogOfferId: offerId,
+        validFrom: new Date(Date.now() - 100 * day),
+        validUntil,
+        ...dates,
+        createdAt: new Date(Date.now() - 90 * day),
+      },
+    });
+    const cardAfterDeadline = async (days: number) => {
+      const now = new Date(dates.renewalDeadline.getTime() + days * day);
+      return (await readDirectoryBatch(prisma, undefined, now)).results[0];
+    };
+    const student = await cardAfterDeadline(0);
+    expect(student?.education).toBe(enrollment.title);
+    expect(Object.keys(student!).sort()).toEqual([
+      'education',
+      'publicIdentity',
+      'services',
+      'userId',
+    ]);
+    expect(await cardAfterDeadline(1)).toBeNull();
+
+    await prisma.studentVerification.create({
+      data: {
+        studentId: id,
+        status: 'PENDING',
+        createdAt: dates.renewalDeadline,
+      },
+    });
+    expect(await cardAfterDeadline(1)).toEqual(student);
+    expect(await cardAfterDeadline(31)).toBeNull();
+  });
+
+  it('omits unrelated, changed and free-text enrollments without hiding eligible students', async () => {
+    const alice = await directoryStudent('Alice');
+    const bob = await directoryStudent('Bob');
+    const other = await prisma.studentEducation.findFirstOrThrow({
+      where: { studentId: bob.id },
+    });
+    const manual = await prisma.studentEducation.create({
+      data: { studentId: alice.id, source: 'MANUAL', title: 'Private text' },
+    });
+    const link = (
+      studentId: string,
+      educationId: string,
+      catalogOfferId: string | null,
+    ) =>
+      prisma.studentVerification.updateMany({
+        where: { studentId },
+        data: { educationId, catalogOfferId },
+      });
+    await link(alice.id, other.id, bob.offerId);
+    await link(bob.id, other.id, alice.offerId);
+    const before = (await batch()).results;
+    expect(before.map((student) => student?.userId)).toEqual([
+      alice.id,
+      bob.id,
+    ]);
+    for (const student of before)
+      expect(student).not.toHaveProperty('education');
+    await link(alice.id, manual.id, null);
+    expect((await batch()).results).toEqual(before);
   });
 
   it('hides withdrawn results and services that lost eligibility, like the individual read', async () => {

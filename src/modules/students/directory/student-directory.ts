@@ -29,13 +29,30 @@ const batchSize = 40;
 async function latestCertificates(
   tx: Prisma.TransactionClient,
   ids: string[],
-  filter: Prisma.StudentVerificationWhereInput = {},
+  approvedOn?: Date,
 ) {
   const rows = await tx.studentVerification.findMany({
-    where: { ...filter, studentId: { in: ids } },
+    where: {
+      ...(approvedOn && currentCertificateWhere(approvedOn)),
+      studentId: { in: ids },
+    },
     orderBy: studentVerificationOrder,
     distinct: ['studentId'],
-    select: { studentId: true, ...studentVerificationValiditySelect },
+    select: {
+      studentId: true,
+      ...studentVerificationValiditySelect,
+      catalogOfferId: true,
+      education: approvedOn
+        ? {
+            select: {
+              studentId: true,
+              source: true,
+              catalogOfferId: true,
+              title: true,
+            },
+          }
+        : false,
+    },
   });
   return new Map(rows.map((row) => [row.studentId, row]));
 }
@@ -102,11 +119,7 @@ export async function readDirectoryBatch(
   const ids = candidates.map((row) => row.studentId);
   const services = await readDirectoryServices(tx, ids, now);
   const newest = await latestCertificates(tx, ids);
-  const approved = await latestCertificates(
-    tx,
-    ids,
-    currentCertificateWhere(parisDate(now)),
-  );
+  const approved = await latestCertificates(tx, ids, parisDate(now));
 
   const results = candidates.map(
     ({
@@ -119,8 +132,9 @@ export async function readDirectoryBatch(
     }): IStudentResultDto | null => {
       const prices = services.get(studentId);
       if (!prices || !isPublicStudentOwner(student.user, now)) return null;
+      const certificate = approved.get(studentId);
       const coverage = certificateCoverage(
-        approved.get(studentId) ?? null,
+        certificate ?? null,
         newest.get(studentId) ?? null,
         now,
       );
@@ -138,9 +152,20 @@ export async function readDirectoryBatch(
             matches.includes(serviceReference),
           )
         : prices.choices;
+      // Only catalog titles are server-controlled. An enrollment can change
+      // after submission, so also check the offer recorded at upload.
+      const enrollment = certificate?.education;
+      const education =
+        enrollment?.studentId === studentId &&
+        enrollment.source === 'CATALOG' &&
+        enrollment.catalogOfferId &&
+        enrollment.catalogOfferId === certificate?.catalogOfferId
+          ? enrollment.title.trim()
+          : undefined;
       return {
         userId: studentId,
         publicIdentity: { firstName, lastNameInitial, city, travelRadiusKm },
+        ...(education && { education }),
         services: publicServices(visibleChoices),
       };
     },

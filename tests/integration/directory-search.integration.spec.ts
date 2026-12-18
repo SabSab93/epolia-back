@@ -40,6 +40,13 @@ database('Public directory service search', () => {
   it('filters before pagination and keeps the full profile available', async () => {
     for (let i = 0; i < 41; i++) await directoryStudent('Amy');
     const { id, offerId } = await directoryStudent('Zoe');
+    const education = await prisma.studentEducation.findFirstOrThrow({
+      where: { studentId: id },
+    });
+    await prisma.studentVerification.updateMany({
+      where: { studentId: id },
+      data: { educationId: education.id, catalogOfferId: offerId },
+    });
     await addService(id, offerId, 101);
     await addService(id, offerId, 110);
     const { body } = await list('  DECorAtion   inteRIEURE ').expect(200);
@@ -47,6 +54,7 @@ database('Public directory service search', () => {
       items: [
         expect.objectContaining({
           userId: id,
+          education: education.title,
           services: [
             {
               id: 'hors-cesu-101',
@@ -64,6 +72,7 @@ database('Public directory service search', () => {
       .get('/api/users/' + id + '/student-profile')
       .expect(200);
     expect(detail.body.services).toHaveLength(3);
+    expect(detail.body).not.toHaveProperty('education');
     await prisma.offerServiceCandidate.deleteMany({
       where: { offerId, serviceReference: 110 },
     });
