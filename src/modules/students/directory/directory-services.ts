@@ -1,3 +1,4 @@
+import type { IPublicServiceDto } from '@/modules/students/models/dtos/studentDirectory.dto';
 import type { Prisma } from '@prisma/client';
 import { currentCatalogEducations } from '@/modules/students/service-choices/student-service-choices';
 
@@ -8,17 +9,7 @@ export async function readDirectoryServices(
   studentIds: string[],
   at: Date,
 ) {
-  const choices = await tx.studentServiceChoice.findMany({
-    where: { studentId: { in: studentIds }, priceCents: { not: null } },
-    select: {
-      studentId: true,
-      serviceReference: true,
-      priceCents: true,
-      pricingType: true,
-      service: { select: { label: true } },
-    },
-    orderBy: { serviceReference: 'asc' },
-  });
+  const choices = await pricedServices(tx, studentIds);
   const byStudent = new Map(
     studentIds.map((id) => [
       id,
@@ -48,4 +39,38 @@ export async function readDirectoryServices(
     for (const ref of references.get(offerId) ?? []) student?.allowed.add(ref);
   }
   return byStudent;
+}
+
+export function pricedServices(
+  tx: Prisma.TransactionClient,
+  studentIds: string[],
+) {
+  return tx.studentServiceChoice.findMany({
+    where: { studentId: { in: studentIds }, priceCents: { not: null } },
+    select: {
+      studentId: true,
+      serviceReference: true,
+      priceCents: true,
+      pricingType: true,
+      service: { select: { label: true } },
+    },
+    orderBy: { serviceReference: 'asc' },
+  });
+}
+
+export function publicServices(
+  choices: Awaited<ReturnType<typeof pricedServices>>,
+): IPublicServiceDto[] {
+  return choices.map(
+    ({ serviceReference, service, priceCents, pricingType }) => {
+      if (priceCents === null || !pricingType)
+        throw new Error('Missing service price');
+      return {
+        id: 'hors-cesu-' + serviceReference,
+        label: service.label,
+        priceCents,
+        pricingType,
+      };
+    },
+  );
 }
