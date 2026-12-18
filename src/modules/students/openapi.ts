@@ -143,6 +143,34 @@ export const studentsPaths = {
     },
   },
   '/api/student-profiles': {
+    get: {
+      summary: 'List public students and their priced services',
+      description:
+        'Up to 20 currently eligible students with confirmed identities, ordered by published first name then user id. Each call checks up to 40 candidates. Pass nextCursor unchanged, even after an empty page. Stop when it is null.',
+      tags: ['StudentProfile'],
+      security: [],
+      parameters: [
+        {
+          in: 'query',
+          name: 'cursor',
+          required: false,
+          schema: { type: 'string', minLength: 1, maxLength: 2048 },
+        },
+      ],
+      responses: {
+        200: {
+          description: 'Public results',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/StudentDirectoryPage' },
+            },
+          },
+        },
+        400: {
+          description: 'Invalid or repeated cursor. Restart without a cursor.',
+        },
+      },
+    },
     post: {
       summary: 'Create the authenticated student profile',
       description:

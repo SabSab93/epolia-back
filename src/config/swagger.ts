@@ -385,6 +385,52 @@ export const swaggerDocument = {
           updatedAt: { type: 'string', format: 'date-time' },
         },
       },
+      PublicStudentServices: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id', 'label', 'pricingType', 'priceCents'],
+          properties: {
+            id: { type: 'string', pattern: '^hors-cesu-[1-9][0-9]*$' },
+            label: { type: 'string' },
+            pricingType: { type: 'string', enum: ['HOURLY', 'FIXED'] },
+            priceCents: { type: 'integer', minimum: 1 },
+          },
+        },
+      },
+      StudentDirectoryPage: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['items', 'nextCursor'],
+        properties: {
+          items: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['userId', 'publicIdentity', 'services'],
+              properties: {
+                userId: { type: 'string', format: 'uuid' },
+                publicIdentity: {
+                  $ref: '#/components/schemas/StudentPublicIdentity',
+                },
+                services: {
+                  $ref: '#/components/schemas/PublicStudentServices',
+                },
+              },
+            },
+          },
+          nextCursor: {
+            type: 'string',
+            nullable: true,
+            description:
+              'Opaque continuation, null at the end. An empty page may still have a continuation.',
+          },
+        },
+      },
       PublicStudentProfile: {
         allOf: [
           { $ref: '#/components/schemas/StudentProfileSummary' },
