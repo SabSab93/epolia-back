@@ -16,6 +16,10 @@ import {
   cleanPriceCents,
   cleanPricingType,
 } from '@/modules/students/specialties/student-specialties-input';
+import {
+  assertStudentDraft,
+  requiresStudentDraft,
+} from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 
 export const studentServiceChoicesRouter = Router();
@@ -52,6 +56,7 @@ studentServiceChoicesRouter.put(
     const references = [...new Set(specialtyIds.map(readServiceReference))];
     const selection = await prisma.$transaction(async (tx) => {
       const profile = await lockServiceChoices(tx, studentId);
+      if (requiresStudentDraft(request)) assertStudentDraft(profile.status);
       const eligible = await eligibleCatalogServices(tx, studentId);
       const allowed = new Set(eligible.map(({ reference }) => reference));
       if (references.some((reference) => !allowed.has(reference))) {
@@ -150,7 +155,8 @@ studentServiceChoicesRouter.put(
       throw new AppError(400, 'VALIDATION_ERROR', 'Duplicate services');
     }
     const prices = await prisma.$transaction(async (tx) => {
-      await lockServiceChoices(tx, studentId);
+      const profile = await lockServiceChoices(tx, studentId);
+      if (requiresStudentDraft(request)) assertStudentDraft(profile.status);
       const current = await readServicePrices(tx, studentId);
       const selected = new Map(current.map((item) => [item.id, item]));
       for (const { id, pricingType, priceCents } of changes) {

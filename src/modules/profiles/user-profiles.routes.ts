@@ -3,6 +3,12 @@ import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { lockStudentProfile } from '@/modules/students/eligibility';
+import { requireStudent } from '@/modules/students/require-student';
+import {
+  assertStudentDraft,
+  requiresStudentDraft,
+} from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 import { cleanOptionalText } from '@/validation/input-formats';
 import { assertMaxLength, maxLength } from '@/validation/input-limits';
@@ -159,19 +165,29 @@ userProfilesRouter.patch(
     assertMaxLength(body.city, 'city', maxLength.city);
     assertMaxLength(body.photoUrl, 'photoUrl', maxLength.photoUrl);
 
-    const profile = await prisma.userProfile.update({
-      where: {
-        userId: authUser.id,
-      },
-      data: {
-        firstName: firstName ?? undefined,
-        lastName: cleanOptionalText(body.lastName),
-        photoUrl: cleanOptionalText(body.photoUrl),
-        city: cleanOptionalText(body.city),
-        latitude: cleanCoordinate(body.latitude, 'latitude', -90, 90),
-        longitude: cleanCoordinate(body.longitude, 'longitude', -180, 180),
-      },
-    });
+    const update = (db: Prisma.TransactionClient) =>
+      db.userProfile.update({
+        where: {
+          userId: authUser.id,
+        },
+        data: {
+          firstName: firstName ?? undefined,
+          lastName: cleanOptionalText(body.lastName),
+          photoUrl: cleanOptionalText(body.photoUrl),
+          city: cleanOptionalText(body.city),
+          latitude: cleanCoordinate(body.latitude, 'latitude', -90, 90),
+          longitude: cleanCoordinate(body.longitude, 'longitude', -180, 180),
+        },
+      });
+
+    const profile = requiresStudentDraft(request)
+      ? await prisma.$transaction(async (tx) => {
+          const student = requireStudent(response);
+          const locked = await lockStudentProfile(tx, student.id);
+          assertStudentDraft(locked.status);
+          return update(tx);
+        })
+      : await update(prisma);
 
     response.status(200).json(profile);
   },

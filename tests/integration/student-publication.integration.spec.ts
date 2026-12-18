@@ -136,6 +136,98 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
     };
   }
 
+  it.each(['VISIBLE', 'SUSPENDED'] as const)(
+    'rejects every automatic write after a draft becomes %s',
+    async (status) => {
+      const { id, token } = await createStudentWithoutCertificate();
+      const profilePath = '/api/student-profiles/me';
+      const initial = await request(app)
+        .get(profilePath)
+        .set('Authorization', token)
+        .expect(200);
+      expect(initial.body.status).toBe('DRAFT');
+      await prisma.studentProfile.update({
+        where: { userId: id },
+        data: { status },
+      });
+      const writes = [
+        request(app).patch(profilePath).send({ travelRadiusKm: 15 }),
+        request(app).patch('/api/user-profiles/me').send({ city: 'Lyon' }),
+        request(app)
+          .post('/api/student-educations')
+          .send({
+            catalogOfferId: null,
+            title: 'Master',
+            school: 'School',
+            startDate: '2025-01-01',
+          }),
+        request(app)
+          .put('/api/student-service-selection/me')
+          .send({ revision: '0', specialtyIds: [] }),
+        request(app)
+          .put('/api/student-service-prices/me')
+          .send({
+            prices: [
+              { id: 'hors-cesu-192', pricingType: 'HOURLY', priceCents: 1900 },
+            ],
+          }),
+      ];
+      for (const write of writes) {
+        const result = await write
+          .set('Authorization', token)
+          .set('If-Student-Draft', 'true')
+          .expect(409);
+        expect(result.body.code).toBe('STUDENT_PROFILE_NOT_DRAFT');
+      }
+
+      const profile = await prisma.studentProfile.findUniqueOrThrow({
+        where: { userId: id },
+        include: { educations: true, serviceChoices: true },
+      });
+      expect(profile.status).toBe(status);
+      expect(profile.travelRadiusKm).toBe(10);
+      expect(profile.educations).toHaveLength(1);
+      expect(profile.serviceChoices).toMatchObject([{ priceCents: 1800 }]);
+      expect(
+        (await prisma.userProfile.findUniqueOrThrow({ where: { userId: id } }))
+          .city,
+      ).toBe('Grenoble');
+
+      if (status === 'VISIBLE') {
+        // Deliberate edits still use the standard authenticated endpoint.
+        await request(app)
+          .patch(profilePath)
+          .set('Authorization', token)
+          .send({ travelRadiusKm: 15 })
+          .expect(200);
+      }
+    },
+  );
+
+  it('allows automatic saves only with a valid draft precondition', async () => {
+    const { token } = await createStudentWithoutCertificate();
+    await request(app)
+      .patch('/api/student-profiles/me')
+      .set('Authorization', token)
+      .set('If-Student-Draft', 'false')
+      .send({ travelRadiusKm: 3 })
+      .expect(400);
+    const saved = await request(app)
+      .patch('/api/student-profiles/me')
+      .set('Authorization', token)
+      .set('If-Student-Draft', 'true')
+      .send({ travelRadiusKm: 5 })
+      .expect(200);
+    expect(saved.body).toMatchObject({ travelRadiusKm: 5, status: 'DRAFT' });
+    const city = await request(app)
+      .patch('/api/user-profiles/me')
+      .set('Authorization', token)
+      .set('If-Student-Draft', 'true')
+      .send({ city: 'Annecy' })
+      .expect(200);
+    expect(city.body.city).toBe('Annecy');
+  });
+
   it('publishes only a complete profile, then shows it and its visible portfolio to everyone until unpublished', async () => {
     const student = await createStudentWithoutCertificate();
     const profilePath = `/api/users/${student.id}/student-profile`;
