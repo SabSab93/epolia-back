@@ -1,3 +1,5 @@
+import { draftConflict, draftParameter } from '@/modules/students/openapi';
+
 export const profilesPaths = {
   '/api/user-profiles': {
     post: {
@@ -33,6 +35,7 @@ export const profilesPaths = {
     },
     patch: {
       summary: 'Update the authenticated user profile',
+      parameters: [draftParameter],
       tags: ['UserProfile'],
       security: [{ bearerAuth: [] }],
       requestBody: {
@@ -45,6 +48,8 @@ export const profilesPaths = {
       },
       responses: {
         200: { description: 'Profile updated' },
+        403: { description: 'Student role required for a draft save' },
+        409: draftConflict,
         400: { description: 'Validation error' },
         401: { description: 'Authentication required' },
         404: { description: 'Profile not found' },

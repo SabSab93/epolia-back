@@ -16,6 +16,10 @@ import {
   unpublishStudentProfile,
 } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
+import {
+  assertStudentDraft,
+  requiresStudentDraft,
+} from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 import { maxEducationsPerStudent } from '@/validation/input-limits';
 
@@ -83,7 +87,8 @@ studentEducationsRouter.post(
     const input = cleanEducation(request.body ?? {}, true);
     assertDateOrder(input.startDate, input.endDate);
     const { education, status } = await prisma.$transaction(async (tx) => {
-      await lockStudentProfile(tx, user.id);
+      const profile = await lockStudentProfile(tx, user.id);
+      if (requiresStudentDraft(request)) assertStudentDraft(profile.status);
       if (creationKey) {
         const existing = await tx.studentEducation.findUnique({
           where: { studentId_creationKey: { studentId: user.id, creationKey } },

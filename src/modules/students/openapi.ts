@@ -1,4 +1,18 @@
+import { draftHeader } from '@/modules/students/student-draft';
 import { maxLength } from '@/validation/input-limits';
+
+export const draftParameter = {
+  name: draftHeader,
+  in: 'header',
+  required: false,
+  schema: { type: 'string', enum: ['true'] },
+  description:
+    'Send true for automatic onboarding saves. The write requires a locked student profile in DRAFT status. Omit for deliberate edits.',
+};
+
+export const draftConflict = {
+  description: 'STUDENT_PROFILE_NOT_DRAFT when the draft precondition fails',
+};
 
 const publicationGaps = {
   type: 'array',
@@ -191,6 +205,7 @@ export const studentsPaths = {
     },
     patch: {
       summary: 'Update the authenticated student profile',
+      parameters: [draftParameter],
       description:
         'Omit travelRadiusKm to keep the current value or set it to null to clear it.',
       tags: ['StudentProfile'],
@@ -219,6 +234,7 @@ export const studentsPaths = {
             'Forbidden, status not allowed, or status change on a suspended profile',
         },
         404: { description: 'Student profile not found' },
+        409: draftConflict,
       },
     },
   },
@@ -466,6 +482,7 @@ export const studentsPaths = {
       tags: ['StudentEducation'],
       security: [{ bearerAuth: [] }],
       parameters: [
+        draftParameter,
         {
           name: 'Idempotency-Key',
           in: 'header',
@@ -512,7 +529,7 @@ export const studentsPaths = {
         503: { description: 'Education directory unavailable' },
         409: {
           description:
-            'EDUCATION_LIMIT_REACHED: a student can have at most 20 educations',
+            'EDUCATION_LIMIT_REACHED for more than 20 educations, or STUDENT_PROFILE_NOT_DRAFT',
         },
       },
     },

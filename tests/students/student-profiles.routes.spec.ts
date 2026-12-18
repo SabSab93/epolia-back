@@ -172,6 +172,19 @@ describe('Student profile routes', () => {
     );
   });
 
+  it('does not use a profile created after the lock missed its row', async () => {
+    prismaMock.$queryRaw.mockResolvedValueOnce([]);
+    const response = await request(createTestApp())
+      .patch('/api/student-profiles/me')
+      .set('Authorization', `Bearer ${createAccessToken()}`)
+      .set('If-Student-Draft', 'true')
+      .send({ travelRadiusKm: 5 });
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe('STUDENT_PROFILE_NOT_FOUND');
+    expect(prismaMock.studentProfile.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.studentProfile.update).not.toHaveBeenCalled();
+  });
+
   it('creates the authenticated student profile', async () => {
     prismaMock.studentProfile.create.mockResolvedValue({
       ...profileMock,

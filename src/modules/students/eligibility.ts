@@ -1,6 +1,14 @@
 import { Prisma, ProfileStatus } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 
+function studentProfileNotFound() {
+  return new AppError(
+    404,
+    'STUDENT_PROFILE_NOT_FOUND',
+    'Student profile not found',
+  );
+}
+
 export async function getStudentProfile(
   tx: Prisma.TransactionClient,
   studentId: string,
@@ -9,13 +17,7 @@ export async function getStudentProfile(
     where: { userId: studentId },
   });
 
-  if (!profile) {
-    throw new AppError(
-      404,
-      'STUDENT_PROFILE_NOT_FOUND',
-      'Student profile not found',
-    );
-  }
+  if (!profile) throw studentProfileNotFound();
 
   return profile;
 }
@@ -26,11 +28,13 @@ export async function lockStudentProfile(
 ) {
   // Serialize education, domain, specialty, availability and portfolio changes
   // for the same student.
-  await tx.$queryRaw`
+  const locked = await tx.$queryRaw<{ user_id: string }[]>`
     SELECT user_id FROM student_profiles
     WHERE user_id = ${studentId}::uuid FOR UPDATE
   `;
 
+  // A concurrent insert between SELECTs would not be covered by this lock.
+  if (locked?.length === 0) throw studentProfileNotFound();
   return getStudentProfile(tx, studentId);
 }
 

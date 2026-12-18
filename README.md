@@ -72,6 +72,16 @@ Les routes utilisent le préfixe `/api`. L'authentification locale, les profils 
 
 Swagger regroupe les contrats des routes et les exemples d’appels.
 
+### Sauvegarde automatique du parcours étudiant
+
+Envoyer `If-Student-Draft: true` uniquement pour les sauvegardes automatiques de ces routes.
+
+- `PATCH /api/student-profiles/me` et `PATCH /api/user-profiles/me` pour la présentation, le rayon et la ville.
+- `POST /api/student-educations` pour la création d’une formation avec sa clé d’idempotence.
+- `PUT /api/student-service-selection/me` et `PUT /api/student-service-prices/me` pour les prestations et les tarifs.
+
+Le serveur vérifie le statut sous le verrou utilisé par la publication. Il répond `409 STUDENT_PROFILE_NOT_DRAFT` si le profil est visible ou suspendu. Conserver alors la saisie et attendre une action volontaire. Une autre valeur de cet en-tête est invalide. Son absence conserve le comportement habituel et les contrôles d’accès de la route. Si le profil étudiant est absent, créer d’abord le brouillon avec `POST /api/student-profiles`.
+
 ## Commandes
 
 Le build et la vérification des types utilisent le compilateur natif TypeScript 7. Jest, ESLint et `ts-node` utilisent l’API JavaScript de TypeScript 6. Les scripts du projet sélectionnent le compilateur natif par son chemin pour éviter de dépendre du binaire `tsc` résolu par npm.

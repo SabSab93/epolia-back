@@ -14,6 +14,10 @@ import {
   getPublicStudentProfile,
 } from '@/modules/students/publication';
 import { requireStudent } from '@/modules/students/require-student';
+import {
+  assertStudentDraft,
+  requiresStudentDraft,
+} from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 import { uuidRegex, cleanOptionalText } from '@/validation/input-formats';
 import { assertMaxLength, maxLength } from '@/validation/input-limits';
@@ -314,6 +318,8 @@ studentProfilesRouter.patch(
     try {
       const profile = await prisma.$transaction(async (tx) => {
         const existingProfile = await lockStudentProfile(tx, authUser.id);
+        if (requiresStudentDraft(request))
+          assertStudentDraft(existingProfile.status);
         if (travelRadiusKm !== undefined) {
           // Anonymization clears the radius under the same profile row lock.
           // Recheck after locking in case it finished since authentication.
