@@ -2,6 +2,8 @@ export const authPaths = {
   '/api/auth/register': {
     post: {
       summary: 'Register a local user',
+      description:
+        'Both customer and student accounts must verify their e-mail address before accessing private profile or onboarding routes. Until then these routes return 403 EMAIL_NOT_VERIFIED. Verification is shared across roles.',
       tags: ['Auth'],
       requestBody: {
         required: true,
@@ -123,7 +125,7 @@ export const authPaths = {
       responses: {
         200: {
           description:
-            'Authenticated user: id, email, emailVerified (read from the database on every request) and roles',
+            'Authenticated user: id, email, emailVerified (read from the database on every request) and roles. During the one-minute cooldown, verificationRetryAfterSeconds gives the remaining time before a correction or resend.',
         },
         401: { description: 'Authentication required' },
         403: {
@@ -157,7 +159,8 @@ export const authPaths = {
         },
         401: { description: 'Authentication required' },
         403: {
-          description: 'Account inactive, missing birth date or age below 18',
+          description:
+            'Account inactive, missing birth date, age below 18 or EMAIL_NOT_VERIFIED',
         },
       },
     },
@@ -237,7 +240,7 @@ export const authPaths = {
         },
         403: {
           description:
-            'ACCOUNT_NOT_ACTIVE, BIRTH_DATE_REQUIRED or ADULT_REQUIRED',
+            'ACCOUNT_NOT_ACTIVE, BIRTH_DATE_REQUIRED, ADULT_REQUIRED or EMAIL_NOT_VERIFIED',
         },
         409: {
           description:
@@ -247,6 +250,59 @@ export const authPaths = {
     },
   },
   '/api/auth/email-verification': {
+    patch: {
+      summary: 'Correct the unverified address of the signed-in account',
+      description:
+        'Send the address currently displayed as previousEmail. Changing the address invalidates all previous codes and requests a new one. The same account limits apply to corrections and resends. When delivery fails the corrected address remains the login address.',
+      tags: ['Auth'],
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['previousEmail', 'email'],
+              properties: {
+                previousEmail: { type: 'string', nullable: true },
+                email: { type: 'string', format: 'email', maxLength: 254 },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description:
+            'Correction saved. Retry delivery if emailVerificationSent is false.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'emailVerificationSent'],
+                properties: {
+                  email: { type: 'string', format: 'email' },
+                  emailVerificationSent: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        400: { description: 'VALIDATION_ERROR: invalid or unchanged address' },
+        401: { description: 'UNAUTHORIZED' },
+        403: {
+          description: 'Account not eligible or EMAIL_VERIFICATION_LOCKED',
+        },
+        409: {
+          description:
+            'EMAIL_ALREADY_VERIFIED, EMAIL_ALREADY_USED or EMAIL_CHANGED',
+        },
+        429: {
+          description:
+            'EMAIL_VERIFICATION_RATE_LIMITED: one minute between sends and at most five per day. retryAfterSeconds is provided during the one-minute cooldown.',
+        },
+      },
+    },
     post: {
       summary: 'Send a new e-mail confirmation code',
       description:
@@ -272,7 +328,7 @@ export const authPaths = {
           description:
             'ACCOUNT_NOT_ACTIVE, BIRTH_DATE_REQUIRED, ADULT_REQUIRED, or EMAIL_VERIFICATION_LOCKED (20 wrong codes on this account: no more codes are sent)',
         },
-        409: { description: 'EMAIL_ALREADY_VERIFIED' },
+        409: { description: 'EMAIL_ALREADY_VERIFIED or EMAIL_CHANGED' },
         429: {
           description:
             'EMAIL_VERIFICATION_RATE_LIMITED: wait one minute, at most 5 e-mails per 24 hours',

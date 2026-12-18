@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { AccountStatus, Prisma } from '@prisma/client';
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
@@ -40,11 +40,12 @@ function sameHash(expected: string, actual: string) {
   );
 }
 
-const rateLimitedError = () =>
+const rateLimitedError = (retryAfterSeconds?: number) =>
   new AppError(
     429,
     'EMAIL_VERIFICATION_RATE_LIMITED',
     'Too many confirmation e-mails requested, try again later',
+    retryAfterSeconds ? { retryAfterSeconds } : undefined,
   );
 
 const lockedError = () =>
@@ -69,6 +70,21 @@ const tooManyAttemptsError = () =>
     'Too many attempts with this code, request a new one',
   );
 
+function cooldownSeconds(createdAt: Date | undefined, now: Date) {
+  if (!createdAt) return undefined;
+  const remaining = createdAt.getTime() + resendCooldownMs - now.getTime();
+  return remaining > 0 ? Math.ceil(remaining / 1000) : undefined;
+}
+
+export async function verificationCooldown(userId: string) {
+  const latest = await prisma.emailVerificationCode.findFirst({
+    where: { userId },
+    orderBy: { createdAt: 'desc' },
+    select: { createdAt: true },
+  });
+  return cooldownSeconds(latest?.createdAt, new Date());
+}
+
 /**
  * Checks the limits and stores the new code in one serializable transaction:
  * two simultaneous requests cannot both pass them. The code is stored
@@ -78,6 +94,7 @@ async function createCodeWithinLimits(
   user: { id: string; email: string },
   codeHash: string,
   now: Date,
+  previousEmail?: string | null,
 ) {
   try {
     return await prisma.$transaction(
@@ -99,13 +116,44 @@ async function createCodeWithinLimits(
           select: { createdAt: true },
         });
 
-        const lastSentAt = recentCodes[0]?.createdAt;
-        if (
-          recentCodes.length >= maxEmailsPerDay ||
-          (lastSentAt &&
-            now.getTime() - lastSentAt.getTime() < resendCooldownMs)
-        ) {
-          throw rateLimitedError();
+        if (recentCodes.length >= maxEmailsPerDay) throw rateLimitedError();
+        const seconds = cooldownSeconds(recentCodes[0]?.createdAt, now);
+        if (seconds) throw rateLimitedError(seconds);
+
+        if (previousEmail !== undefined) {
+          // Revoke pending sends too. If the address is taken or the account
+          // was confirmed concurrently, the whole transaction rolls back.
+          await tx.emailVerificationCode.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: now, expiresAt: now },
+          });
+          const changed = await tx.user.updateMany({
+            where: {
+              id: user.id,
+              email: previousEmail,
+              emailVerifiedAt: null,
+              status: AccountStatus.ACTIVE,
+            },
+            data: { email: user.email },
+          });
+          if (!changed.count) {
+            throw new AppError(409, 'EMAIL_CHANGED', 'The account has changed');
+          }
+        } else {
+          // A correction may have completed after authentication, even if
+          // its delivery failed and no cooldown remains.
+          const current = await tx.user.findUnique({
+            where: {
+              id: user.id,
+              email: user.email,
+              emailVerifiedAt: null,
+              status: AccountStatus.ACTIVE,
+            },
+            select: { id: true },
+          });
+          if (!current) {
+            throw new AppError(409, 'EMAIL_CHANGED', 'The account has changed');
+          }
         }
 
         return tx.emailVerificationCode.create({
@@ -121,6 +169,13 @@ async function createCodeWithinLimits(
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
   } catch (error) {
+    if (
+      previousEmail !== undefined &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new AppError(409, 'EMAIL_ALREADY_USED', 'Email already used');
+    }
     // Another request created a code at the same moment: the cooldown applies.
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -135,18 +190,19 @@ async function createCodeWithinLimits(
 /**
  * Creates a new 6-digit code and hands the e-mail to the sending service.
  * The new code becomes valid, and the previous ones stop working, only once
- * the e-mail is accepted: while it is being sent, or if sending fails, the
- * previous code keeps working.
+ * the e-mail is accepted for a resend. A correction invalidates all codes
+ * for the old address immediately, even if delivery subsequently fails.
  */
-export async function sendVerificationEmail(user: {
-  id: string;
-  email: string;
-}): Promise<void> {
+export async function sendVerificationEmail(
+  user: { id: string; email: string },
+  previousEmail?: string | null,
+): Promise<void> {
   const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
   const created = await createCodeWithinLimits(
     user,
     hashCode(user.id, code),
     new Date(),
+    previousEmail,
   );
 
   try {
@@ -171,6 +227,7 @@ export async function sendVerificationEmail(user: {
     prisma.emailVerificationCode.updateMany({
       where: {
         userId: user.id,
+        email: user.email,
         id: { not: created.id },
         usedAt: null,
         expiresAt: { gt: sentAt },
@@ -178,7 +235,7 @@ export async function sendVerificationEmail(user: {
       data: { expiresAt: sentAt },
     }),
     prisma.emailVerificationCode.update({
-      where: { id: created.id },
+      where: { id: created.id, usedAt: null },
       data: { expiresAt: new Date(sentAt.getTime() + codeLifetimeMs) },
     }),
   ]);

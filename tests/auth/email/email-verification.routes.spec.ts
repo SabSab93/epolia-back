@@ -146,6 +146,90 @@ describe('Email verification routes', () => {
     });
   });
 
+  describe('PATCH /auth/email-verification', () => {
+    const corrected = 'corrected@example.com';
+
+    function correct(emailInput: unknown = corrected, previousEmail = email) {
+      return request(createTestApp())
+        .patch('/api/auth/email-verification')
+        .set('Authorization', authorization())
+        .send({ previousEmail, email: emailInput });
+    }
+
+    it('requires a session and a valid new address', async () => {
+      await request(createTestApp())
+        .patch('/api/auth/email-verification')
+        .expect(401);
+      for (const invalid of [
+        null,
+        42,
+        'invalid',
+        'a'.repeat(255) + '@example.com',
+        email,
+      ]) {
+        await correct(invalid).expect(400);
+      }
+      await correct(corrected, 'stale@example.com').expect(409);
+      expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses verified and administrative accounts', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce({
+        ...storedUser,
+        emailVerifiedAt: new Date(),
+      });
+      await correct().expect(409);
+      prismaMock.user.findUnique.mockResolvedValueOnce({
+        ...storedUser,
+        roles: [{ role: UserRole.ADMIN }],
+      });
+      await correct().expect(403);
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it('honors the account cooldown, daily limit and lock before changing the address', async () => {
+      prismaMock.emailVerificationCode.findMany.mockResolvedValueOnce([
+        { createdAt: new Date() },
+      ]);
+      const limited = await correct().expect(429);
+      expect(limited.body.retryAfterSeconds).toBeGreaterThan(0);
+      prismaMock.emailVerificationCode.findMany.mockResolvedValueOnce(
+        Array.from({ length: 5 }, () => ({
+          createdAt: new Date(Date.now() - 70_000),
+        })),
+      );
+      await correct().expect(429);
+      prismaMock.emailVerificationCode.aggregate.mockResolvedValueOnce({
+        _sum: { attempts: 20 },
+      });
+      await correct().expect(403);
+      expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it('does not send a code after a concurrent confirmation', async () => {
+      prismaMock.user.updateMany.mockResolvedValueOnce({ count: 0 });
+      await correct().expect(409);
+      expect(sendEmailMock).not.toHaveBeenCalled();
+    });
+
+    it('normalizes the address and reports a delivery failure separately', async () => {
+      sendEmailMock.mockRejectedValueOnce(
+        new AppError(502, 'EMAIL_SEND_FAILED', 'Failed'),
+      );
+      const result = await correct('  Corrected@Example.com ').expect(200);
+      expect(result.body).toEqual({
+        email: corrected,
+        emailVerificationSent: false,
+      });
+      expect(sendEmailMock).toHaveBeenCalledWith(
+        expect.objectContaining({ to: corrected }),
+      );
+      expect(prismaMock.emailVerificationCode.delete).toHaveBeenCalled();
+    });
+  });
+
   describe('POST /auth/email-verification', () => {
     it('requires authentication', async () => {
       const response = await request(createTestApp()).post(
@@ -193,6 +277,7 @@ describe('Email verification routes', () => {
       expect(prismaMock.emailVerificationCode.updateMany).toHaveBeenCalledWith({
         where: {
           userId,
+          email,
           id: { not: 'new-code-id' },
           usedAt: null,
           expiresAt: { gt: expect.any(Date) },
@@ -201,7 +286,7 @@ describe('Email verification routes', () => {
       });
       const [activation] = prismaMock.emailVerificationCode.update.mock
         .calls[0] as [{ where: { id: string }; data: { expiresAt: Date } }];
-      expect(activation.where).toEqual({ id: 'new-code-id' });
+      expect(activation.where).toEqual({ id: 'new-code-id', usedAt: null });
       const lifetime = activation.data.expiresAt.getTime() - Date.now();
       expect(lifetime).toBeGreaterThan(9 * 60 * 1000);
       expect(lifetime).toBeLessThanOrEqual(10 * 60 * 1000);

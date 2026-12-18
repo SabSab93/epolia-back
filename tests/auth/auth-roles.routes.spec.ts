@@ -24,6 +24,7 @@ const account = {
   id: '0f2f2c96-8f55-4a42-86ad-b9d9981edb34',
   email: 'user@example.com',
   status: AccountStatus.ACTIVE,
+  emailVerifiedAt: new Date(),
   birthDate: new Date('2000-01-01'),
   roles: [{ role: UserRole.CUSTOMER }],
 };

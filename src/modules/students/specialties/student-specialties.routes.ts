@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import {
   assertSpecialtyEligible,
   eligibleSpecialtyWhere,
@@ -60,7 +60,7 @@ function handleStudentSpecialtyPrismaError(error: unknown): never {
 
 studentSpecialtiesRouter.get(
   '/student-specialties/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const authUser = requireStudent(response);
     await getStudentProfile(prisma, authUser.id);
@@ -83,7 +83,7 @@ studentSpecialtiesRouter.get(
 
 studentSpecialtiesRouter.get(
   '/student-specialties/eligible',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const authUser = requireStudent(response);
     const profile = await getStudentProfile(prisma, authUser.id);
@@ -104,7 +104,7 @@ studentSpecialtiesRouter.get(
 
 studentSpecialtiesRouter.post(
   '/student-specialties',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = requireStudent(response);
     const body = request.body || {};
@@ -162,7 +162,7 @@ studentSpecialtiesRouter.post(
 
 studentSpecialtiesRouter.patch(
   '/student-specialties/:specialtyId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = requireStudent(response);
     const specialtyId = cleanSpecialtyId(request.params.specialtyId, true);
@@ -228,7 +228,7 @@ studentSpecialtiesRouter.patch(
 
 studentSpecialtiesRouter.delete(
   '/student-specialties/:specialtyId',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const authUser = requireStudent(response);
     const specialtyId = cleanSpecialtyId(request.params.specialtyId, true);

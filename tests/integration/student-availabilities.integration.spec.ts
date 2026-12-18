@@ -25,6 +25,7 @@ describeDatabase('Student availabilities with PostgreSQL', () => {
     await prisma.user.create({
       data: {
         id,
+        emailVerifiedAt: new Date(),
         birthDate: new Date('2000-01-01'),
         roles: { create: { role } },
         ...(role === UserRole.STUDENT

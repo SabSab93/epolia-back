@@ -4,8 +4,14 @@ import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { assertAdult, parseAdultBirthDate } from '@/modules/auth/age';
 import { getAuthUser } from '@/modules/auth/auth-user';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
-import { sendVerificationEmail } from '@/modules/auth/email/email-verification';
+import {
+  requireAuth,
+  requireAuthAllowUnverified,
+} from '@/modules/auth/auth.middleware';
+import {
+  sendVerificationEmail,
+  verificationCooldown,
+} from '@/modules/auth/email/email-verification';
 import { readNewCredentials } from '@/modules/auth/new-credentials';
 import {
   dummyPasswordHash,
@@ -197,13 +203,21 @@ authRouter.post('/auth/login', async (request, response) => {
   response.status(200).json(createSession(user));
 });
 
-authRouter.get('/auth/me', requireAuthAllowUnverified, (_request, response) => {
-  response.status(200).json(getAuthUser(response));
-});
+authRouter.get(
+  '/auth/me',
+  requireAuthAllowUnverified,
+  async (_request, response) => {
+    const user = getAuthUser(response);
+    const verificationRetryAfterSeconds = user.emailVerified
+      ? undefined
+      : await verificationCooldown(user.id);
+    response.status(200).json({ ...user, verificationRetryAfterSeconds });
+  },
+);
 
 authRouter.get(
   '/auth/terms-acceptance',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const { id: userId } = getAuthUser(response);
     const acceptance = await prisma.userConsent.findFirst({
@@ -220,22 +234,18 @@ authRouter.get(
   },
 );
 
-authRouter.post(
-  '/auth/roles',
-  requireAuthAllowUnverified,
-  async (request, response) => {
-    const role: unknown = request.body?.role;
-    if (role !== UserRole.STUDENT && role !== UserRole.CUSTOMER) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'role must be STUDENT or CUSTOMER',
-      );
-    }
+authRouter.post('/auth/roles', requireAuth, async (request, response) => {
+  const role: unknown = request.body?.role;
+  if (role !== UserRole.STUDENT && role !== UserRole.CUSTOMER) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'role must be STUDENT or CUSTOMER',
+    );
+  }
 
-    const { id: userId } = getAuthUser(response);
-    const user = await activateUserRole(userId, role);
+  const { id: userId } = getAuthUser(response);
+  const user = await activateUserRole(userId, role);
 
-    response.status(200).json(createSession(user));
-  },
-);
+  response.status(200).json(createSession(user));
+});

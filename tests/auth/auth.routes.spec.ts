@@ -32,6 +32,7 @@ jest.mock('@/prisma/client', () => {
       create: jest.fn(),
     },
     userConsent: { findFirst: jest.fn() },
+    emailVerificationCode: { findFirst: jest.fn() },
   };
 
   return {
@@ -119,7 +120,10 @@ describe('Auth routes', () => {
   });
 
   it('returns null when the authenticated account has no terms acceptance', async () => {
-    prismaMock.user.findUnique.mockResolvedValue(userMock);
+    prismaMock.user.findUnique.mockResolvedValue({
+      ...userMock,
+      emailVerifiedAt: new Date(),
+    });
     prismaMock.userConsent.findFirst.mockResolvedValue(null);
     const token = jwt.sign(
       { sub: userMock.id, roles: [UserRole.CUSTOMER] },

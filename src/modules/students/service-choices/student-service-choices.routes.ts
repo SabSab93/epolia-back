@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
-import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
+import { requireAuth } from '@/modules/auth/auth.middleware';
 import { getStudentProfile } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
 import {
@@ -29,7 +29,7 @@ const snapshot = {
 
 studentServiceChoicesRouter.get(
   '/student-service-selection/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const { id } = requireStudent(response);
     const selection = await prisma.$transaction(
@@ -42,7 +42,7 @@ studentServiceChoicesRouter.get(
 
 studentServiceChoicesRouter.put(
   '/student-service-selection/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const { id: studentId } = requireStudent(response);
     const { revision, specialtyIds } = request.body ?? {};
@@ -107,7 +107,7 @@ studentServiceChoicesRouter.put(
 
 studentServiceChoicesRouter.get(
   '/student-service-prices/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (_request, response) => {
     const { id } = requireStudent(response);
     const prices = await prisma.$transaction(async (tx) => {
@@ -120,7 +120,7 @@ studentServiceChoicesRouter.get(
 
 studentServiceChoicesRouter.put(
   '/student-service-prices/me',
-  requireAuthAllowUnverified,
+  requireAuth,
   async (request, response) => {
     const { id: studentId } = requireStudent(response);
     const raw = request.body?.prices;

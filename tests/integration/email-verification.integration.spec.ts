@@ -1,5 +1,9 @@
-import { AccountStatus } from '@prisma/client';
+import { AccountStatus, UserRole } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import app from '@/app';
+import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { prisma } from '@/prisma/client';
 import { sendEmail } from '@/modules/auth/email/email';
@@ -60,10 +64,17 @@ async function emailVerifiedAt(userId: string) {
 databaseTests('Email verification with PostgreSQL', () => {
   const userIds: string[] = [];
 
-  async function createUser(): Promise<TestUser> {
+  async function createUser(
+    role: UserRole = UserRole.STUDENT,
+  ): Promise<TestUser> {
     const email = `verify-${randomUUID()}@example.com`;
     const { id } = await prisma.user.create({
-      data: { email, status: AccountStatus.ACTIVE },
+      data: {
+        email,
+        status: AccountStatus.ACTIVE,
+        birthDate: new Date('2000-01-01'),
+        roles: { create: { role } },
+      },
       select: { id: true },
     });
     userIds.push(id);
@@ -75,6 +86,164 @@ databaseTests('Email verification with PostgreSQL', () => {
   afterAll(async () => {
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
+  });
+
+  function authorization(user: TestUser, role: UserRole = UserRole.STUDENT) {
+    return (
+      'Bearer ' + jwt.sign({ sub: user.id, roles: [role] }, config.jwtSecret)
+    );
+  }
+
+  function correctAddress(user: TestUser, email: string) {
+    return request(app)
+      .patch('/api/auth/email-verification')
+      .set('Authorization', authorization(user))
+      .send({ previousEmail: user.email, email });
+  }
+
+  it.each([UserRole.STUDENT, UserRole.CUSTOMER])(
+    'blocks private access before confirmation and keeps the same session for both roles: %s',
+    async (role) => {
+      const user = await createUser(role);
+      const token = authorization(user, role);
+      const other =
+        role === UserRole.STUDENT ? UserRole.CUSTOMER : UserRole.STUDENT;
+      await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', token)
+        .expect(200);
+      const blocked = [
+        request(app).get('/api/auth/terms-acceptance'),
+        request(app).post('/api/auth/roles').send({ role: other }),
+        request(app).patch('/api/user-profiles/me'),
+        request(app).get('/api/student-profiles/me'),
+        request(app).post('/api/student-profiles'),
+        request(app).get('/api/student-educations/me'),
+        request(app).post('/api/student-verifications'),
+        request(app).get('/api/student-verifications/me'),
+        request(app).get('/api/student-specialties/me'),
+        request(app).post('/api/student-specialty-suggestions'),
+        request(app).get('/api/student-service-selection/me'),
+        request(app).get('/api/student-service-prices/me'),
+        request(app).get('/api/student-availabilities/me'),
+        request(app).post('/api/student-profiles/me/publish'),
+      ];
+      for (const route of blocked) {
+        const response = await route.set('Authorization', token).expect(403);
+        expect(response.body.code).toBe('EMAIL_NOT_VERIFIED');
+      }
+      await request(app)
+        .post('/api/auth/email-verification')
+        .set('Authorization', token)
+        .expect(202);
+      await request(app)
+        .post('/api/auth/email-verification/verify')
+        .set('Authorization', token)
+        .send({ code: lastSentCode() })
+        .expect(200);
+      const activated = await request(app)
+        .post('/api/auth/roles')
+        .set('Authorization', token)
+        .send({ role: other })
+        .expect(200);
+      expect(activated.body.user).toMatchObject({
+        id: user.id,
+        emailVerified: true,
+        roles: expect.arrayContaining([role, other]),
+      });
+    },
+  );
+
+  it('keeps the account and draft, invalidates the old code and confirms only the new address', async () => {
+    const user = await createUser();
+    const email = randomUUID() + '@example.com';
+    await prisma.studentProfile.create({
+      data: { userId: user.id, description: 'Draft' },
+    });
+    await sendVerificationEmail(user);
+    const oldCode = lastSentCode();
+    await correctAddress(user, email).expect(429);
+    await skipCooldown(user.id);
+    await correctAddress(user, email).expect(200, {
+      email,
+      emailVerificationSent: true,
+    });
+    const newCode = lastSentCode();
+    expect(await outcome(user, oldCode)).toBe(
+      'EMAIL_VERIFICATION_CODE_EXPIRED',
+    );
+    expect(await emailVerifiedAt(user.id)).toBeNull();
+    await request(app)
+      .post('/api/auth/email-verification/verify')
+      .set('Authorization', authorization(user))
+      .send({ code: newCode })
+      .expect(200);
+    const profile = await request(app)
+      .get('/api/student-profiles/me')
+      .set('Authorization', authorization(user))
+      .expect(200);
+    expect(profile.body.description).toBe('Draft');
+    await correctAddress({ ...user, email }, user.email).expect(409);
+  });
+
+  it('rolls back code invalidation when the corrected address is taken', async () => {
+    const user = await createUser();
+    const other = await createUser();
+    await sendVerificationEmail(user);
+    await skipCooldown(user.id);
+    const result = await correctAddress(user, other.email).expect(409);
+    expect(result.body.code).toBe('EMAIL_ALREADY_USED');
+    expect(await outcome(user, lastSentCode())).toBe('VERIFIED');
+  });
+
+  it('commits only one of two simultaneous corrections', async () => {
+    const user = await createUser();
+    const results = await Promise.all([
+      correctAddress(user, randomUUID() + '@example.com'),
+      correctAddress(user, randomUUID() + '@example.com'),
+    ]);
+    expect(results.filter((result) => result.status === 200)).toHaveLength(1);
+    expect(
+      results.every((result) => [200, 409, 429].includes(result.status)),
+    ).toBe(true);
+    const saved = await prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    expect(saved.email).toBe(
+      results.find((result) => result.status === 200)?.body.email,
+    );
+    expect(
+      await prisma.emailVerificationCode.count({ where: { userId: user.id } }),
+    ).toBe(1);
+  });
+
+  it('keeps the corrected address after a provider failure and allows retry', async () => {
+    const user = await createUser();
+    const email = randomUUID() + '@example.com';
+    await sendVerificationEmail(user);
+    const oldCode = lastSentCode();
+    await skipCooldown(user.id);
+    sendEmailMock.mockRejectedValueOnce(
+      new AppError(502, 'EMAIL_SEND_FAILED', 'Failed'),
+    );
+    await correctAddress(user, email).expect(200, {
+      email,
+      emailVerificationSent: false,
+    });
+    expect(await outcome(user, oldCode)).toBe(
+      'EMAIL_VERIFICATION_CODE_EXPIRED',
+    );
+    const sends = sendEmailMock.mock.calls.length;
+    await expect(sendVerificationEmail(user)).rejects.toMatchObject({
+      code: 'EMAIL_CHANGED',
+    });
+    expect(sendEmailMock.mock.calls).toHaveLength(sends);
+    await request(app)
+      .post('/api/auth/email-verification')
+      .set('Authorization', authorization(user))
+      .expect(202);
+    expect(sendEmailMock.mock.lastCall[0].to).toBe(email);
+    expect(await outcome({ ...user, email }, lastSentCode())).toBe('VERIFIED');
   });
 
   it('never stores the code itself', async () => {
