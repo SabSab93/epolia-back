@@ -4,6 +4,8 @@ import {
   ProfileStatus,
   UserRole,
   type StudentProfile,
+  type User,
+  type UserProfile,
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import {
@@ -26,12 +28,41 @@ export async function readPublication(
   profile: StudentProfile,
 ) {
   const studentId = profile.userId;
-  const gaps: string[] = [];
 
   const userProfile = await tx.userProfile.findUnique({
     where: { userId: studentId },
     select: { firstName: true, lastName: true, city: true },
   });
+  // Services and prices chosen in the onboarding (catalog "hors Cesu").
+  // `student_specialties` belongs to the former catalog and is not read here.
+  const pricedChoices = await tx.studentServiceChoice.findMany({
+    where: { studentId, priceCents: { not: null } },
+    select: { serviceReference: true },
+  });
+  const eligible = pricedChoices.length
+    ? await eligibleCatalogServices(tx, studentId)
+    : [];
+  const now = new Date();
+  const { newest, approved } = await readCertificateContext(tx, studentId, now);
+  return assessPublication(
+    profile,
+    userProfile,
+    pricedChoices,
+    new Set(eligible.map((service) => service.reference)),
+    certificateCoverage(approved, newest, now).allowsPublicProfile,
+  );
+}
+
+// Both individual reads and the directory evaluate the same requirements.
+// Never use the private account fields as a substitute for a published identity.
+export function assessPublication(
+  profile: Pick<StudentProfile, 'status' | 'travelRadiusKm' | 'description'>,
+  userProfile: Pick<UserProfile, 'firstName' | 'lastName' | 'city'> | null,
+  pricedChoices: readonly { serviceReference: number }[],
+  allowed: ReadonlySet<number>,
+  covered: boolean,
+) {
+  const gaps: string[] = [];
   if (!userProfile?.firstName.trim()) gaps.push('firstName');
   const draft = profile.status === ProfileStatus.DRAFT;
   if (
@@ -45,35 +76,13 @@ export async function readPublication(
   if (profile.travelRadiusKm === null) gaps.push('travelRadiusKm');
   if (!profile.description?.trim()) gaps.push('description');
 
-  // Services and prices chosen in the onboarding (catalog "hors Cesu").
-  // `student_specialties` belongs to the former catalog and is not read here.
-  const pricedChoices = await tx.studentServiceChoice.findMany({
-    where: { studentId, priceCents: { not: null } },
-    select: { serviceReference: true },
-  });
-  if (pricedChoices.length === 0) {
-    gaps.push('specialty');
-  } else {
-    // A service stops being allowed when the education behind it ends.
-    const allowed = new Set(
-      (await eligibleCatalogServices(tx, studentId)).map(
-        (service) => service.reference,
-      ),
-    );
-    if (
-      pricedChoices.some(
-        ({ serviceReference }) => !allowed.has(serviceReference),
-      )
-    ) {
-      gaps.push('specialtyEligibility');
-    }
+  if (!pricedChoices.length) gaps.push('specialty');
+  else if (
+    pricedChoices.some(({ serviceReference }) => !allowed.has(serviceReference))
+  ) {
+    gaps.push('specialtyEligibility');
   }
-
-  const now = new Date();
-  const { newest, approved } = await readCertificateContext(tx, studentId, now);
-  if (!certificateCoverage(approved, newest, now).allowsPublicProfile) {
-    gaps.push('verification');
-  }
+  if (!covered) gaps.push('verification');
 
   const preview =
     draft && !gaps.length
@@ -82,9 +91,17 @@ export async function readPublication(
   return { missing: gaps, preview };
 }
 
-// The one rule for showing a student to others: every public route about a
-// student (profile, portfolio, and later educations or availabilities) calls
-// it. Anything not public answers the same 404, whatever the reason.
+// Callers select only accounts with the student role.
+export function isPublicStudentOwner(
+  owner: Pick<User, 'status' | 'birthDate'> | null,
+  now = new Date(),
+) {
+  return (
+    owner?.status === AccountStatus.ACTIVE && isAdult(owner.birthDate, now)
+  );
+}
+
+// Single-profile reads return the same 404 for all hidden profiles.
 export async function getPublicStudentProfile(
   tx: Prisma.TransactionClient,
   studentId: string,
@@ -104,7 +121,7 @@ export async function getPublicStudentProfile(
     where: { id: studentId, roles: { some: { role: UserRole.STUDENT } } },
     select: { status: true, birthDate: true },
   });
-  if (owner?.status !== AccountStatus.ACTIVE || !isAdult(owner.birthDate)) {
+  if (!isPublicStudentOwner(owner)) {
     throw notFound;
   }
 
