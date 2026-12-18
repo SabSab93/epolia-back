@@ -1,9 +1,16 @@
+import {
+  directoryCursor,
+  readDirectoryCursor,
+} from '@/modules/students/directory/directory-cursor';
 import type { Prisma } from '@prisma/client';
 import {
   readDirectoryServices,
   publicServices,
 } from '@/modules/students/directory/directory-services';
-import type { IStudentResultDto } from '@/modules/students/models/dtos/studentDirectory.dto';
+import type {
+  IStudentPageDto,
+  IStudentResultDto,
+} from '@/modules/students/models/dtos/studentDirectory.dto';
 import {
   assessPublication,
   isPublicStudentOwner,
@@ -35,18 +42,23 @@ async function latestCertificates(
 // Keep a slot for each examined identity so even an entirely hidden batch can advance.
 export async function readDirectoryBatch(
   tx: Prisma.TransactionClient,
-  offset: number,
+  after: ReturnType<typeof readDirectoryCursor>,
   now: Date,
 ) {
   const candidates = await tx.studentPublicIdentity.findMany({
     where: {
+      OR: after
+        ? [
+            { firstName: { gt: after.firstName } },
+            { firstName: after.firstName, studentId: { gt: after.studentId } },
+          ]
+        : undefined,
       student: {
         status: 'VISIBLE',
         user: { roles: { some: { role: 'STUDENT' } } },
       },
     },
     orderBy: [{ firstName: 'asc' }, { studentId: 'asc' }],
-    skip: offset,
     take: batchSize + 1,
     select: {
       studentId: true,
@@ -74,7 +86,7 @@ export async function readDirectoryBatch(
   });
   const hasMore = candidates.length > batchSize;
   if (hasMore) candidates.pop();
-  if (!candidates.length) return { results: [], hasMore };
+  if (!candidates.length) return { results: [], hasMore, positions: [] };
 
   const ids = candidates.map((row) => row.studentId);
   const services = await readDirectoryServices(tx, ids, now);
@@ -116,5 +128,35 @@ export async function readDirectoryBatch(
       };
     },
   );
-  return { results, hasMore };
+  return {
+    results,
+    hasMore,
+    positions: candidates.map(({ firstName, studentId }) => ({
+      firstName,
+      studentId,
+    })),
+  };
+}
+
+export async function readDirectoryPage(
+  tx: Prisma.TransactionClient,
+  after: ReturnType<typeof readDirectoryCursor>,
+): Promise<IStudentPageDto> {
+  const { results, hasMore, positions } = await readDirectoryBatch(
+    tx,
+    after,
+    new Date(),
+  );
+  const items: IStudentResultDto[] = [];
+  let examined = 0;
+  for (const student of results) {
+    examined++;
+    if (student) items.push(student);
+    if (items.length === 20) break;
+  }
+  const nextCursor =
+    hasMore || examined < results.length
+      ? directoryCursor(positions[examined - 1])
+      : null;
+  return { items, nextCursor };
 }

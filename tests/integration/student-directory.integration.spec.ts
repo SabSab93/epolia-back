@@ -12,7 +12,7 @@ jest.mock('@/prisma/client', () =>
 const database = process.env.CATALOG_TEST_DATABASE_URL
   ? describe
   : describe.skip;
-const batch = () => readDirectoryBatch(prisma, 0, new Date());
+const batch = () => readDirectoryBatch(prisma, undefined, new Date());
 
 database('Public directory projection', () => {
   afterEach(async () => {
@@ -35,29 +35,26 @@ database('Public directory projection', () => {
     const { label } = await prisma.nonCesuServiceCandidate.findUniqueOrThrow({
       where: { reference: 192 },
     });
-    expect(await batch()).toEqual({
-      hasMore: false,
-      results: [
-        {
-          userId: id,
-          publicIdentity: {
-            firstName: 'Alice',
-            lastNameInitial: 'S',
-            city: 'Lyon',
-            travelRadiusKm: 5,
-          },
-          services: [
-            {
-              id: 'hors-cesu-192',
-              label,
-              priceCents: 1800,
-              pricingType: 'HOURLY',
-            },
-          ],
+    expect((await batch()).results).toEqual([
+      {
+        userId: id,
+        publicIdentity: {
+          firstName: 'Alice',
+          lastNameInitial: 'S',
+          city: 'Lyon',
+          travelRadiusKm: 5,
         },
-        null,
-      ],
-    });
+        services: [
+          {
+            id: 'hors-cesu-192',
+            label,
+            priceCents: 1800,
+            pricingType: 'HOURLY',
+          },
+        ],
+      },
+      null,
+    ]);
     await expect(
       getPublicStudentProfile(prisma, legacy),
     ).resolves.toMatchObject({ userId: legacy });

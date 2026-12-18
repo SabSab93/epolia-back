@@ -1,3 +1,5 @@
+import { readDirectoryCursor } from '@/modules/students/directory/directory-cursor';
+import { readDirectoryPage } from '@/modules/students/directory/student-directory';
 import { AccountStatus, Prisma, ProfileStatus } from '@prisma/client';
 import { Router } from 'express';
 import { AppError } from '@/errors/app-error';
@@ -21,6 +23,15 @@ import { uuidRegex, cleanOptionalText } from '@/validation/input-formats';
 import { assertMaxLength, maxLength } from '@/validation/input-limits';
 
 export const studentProfilesRouter = Router();
+
+studentProfilesRouter.get('/student-profiles', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
+  const after = readDirectoryCursor(request.query.cursor);
+  const page = await prisma.$transaction((tx) => readDirectoryPage(tx, after), {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+  });
+  response.status(200).json(page);
+});
 
 function cleanProfileStatus(value: unknown) {
   if (value === undefined) {

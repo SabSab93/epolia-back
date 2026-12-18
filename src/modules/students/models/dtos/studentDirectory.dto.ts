@@ -13,3 +13,8 @@ export interface IStudentResultDto {
   publicIdentity: IPublicIdentityDto;
   services: IPublicServiceDto[];
 }
+
+export interface IStudentPageDto {
+  items: IStudentResultDto[];
+  nextCursor: string | null;
+}
