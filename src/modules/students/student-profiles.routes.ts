@@ -3,6 +3,7 @@ import {
   publicServices,
 } from '@/modules/students/directory/directory-services';
 import { readDirectoryCursor } from '@/modules/students/directory/directory-cursor';
+import { readDirectorySearch } from '@/modules/students/directory/directory-search';
 import { readDirectoryPage } from '@/modules/students/directory/student-directory';
 import { AccountStatus, Prisma, ProfileStatus } from '@prisma/client';
 import { Router } from 'express';
@@ -30,10 +31,14 @@ export const studentProfilesRouter = Router();
 
 studentProfilesRouter.get('/student-profiles', async (request, response) => {
   response.set('Cache-Control', 'no-store');
-  const after = readDirectoryCursor(request.query.cursor);
-  const page = await prisma.$transaction((tx) => readDirectoryPage(tx, after), {
-    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-  });
+  const query = readDirectorySearch(request.query.q);
+  const after = readDirectoryCursor(request.query.cursor, query);
+  const page = await prisma.$transaction(
+    (tx) => readDirectoryPage(tx, after, query),
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
   response.status(200).json(page);
 });
 

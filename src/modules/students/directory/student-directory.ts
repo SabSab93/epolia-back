@@ -3,6 +3,7 @@ import {
   readDirectoryCursor,
 } from '@/modules/students/directory/directory-cursor';
 import type { Prisma } from '@prisma/client';
+import { matchingServiceReferences } from '@/modules/students/directory/directory-search';
 import {
   readDirectoryServices,
   publicServices,
@@ -44,7 +45,9 @@ export async function readDirectoryBatch(
   tx: Prisma.TransactionClient,
   after: ReturnType<typeof readDirectoryCursor>,
   now: Date,
+  query = '',
 ) {
+  const matches = await matchingServiceReferences(tx, query);
   const candidates = await tx.studentPublicIdentity.findMany({
     where: {
       OR: after
@@ -55,6 +58,14 @@ export async function readDirectoryBatch(
         : undefined,
       student: {
         status: 'VISIBLE',
+        serviceChoices: matches
+          ? {
+              some: {
+                serviceReference: { in: matches },
+                priceCents: { not: null },
+              },
+            }
+          : undefined,
         user: { roles: { some: { role: 'STUDENT' } } },
       },
     },
@@ -121,10 +132,16 @@ export async function readDirectoryBatch(
         coverage.allowsPublicProfile,
       );
       if (missing.length) return null;
+      // Check eligibility against every priced choice before narrowing the card.
+      const visibleChoices = matches
+        ? prices.choices.filter(({ serviceReference }) =>
+            matches.includes(serviceReference),
+          )
+        : prices.choices;
       return {
         userId: studentId,
         publicIdentity: { firstName, lastNameInitial, city, travelRadiusKm },
-        services: publicServices(prices.choices),
+        services: publicServices(visibleChoices),
       };
     },
   );
@@ -141,11 +158,13 @@ export async function readDirectoryBatch(
 export async function readDirectoryPage(
   tx: Prisma.TransactionClient,
   after: ReturnType<typeof readDirectoryCursor>,
+  query: string,
 ): Promise<IStudentPageDto> {
   const { results, hasMore, positions } = await readDirectoryBatch(
     tx,
     after,
     new Date(),
+    query,
   );
   const items: IStudentResultDto[] = [];
   let examined = 0;
@@ -156,7 +175,7 @@ export async function readDirectoryPage(
   }
   const nextCursor =
     hasMore || examined < results.length
-      ? directoryCursor(positions[examined - 1])
+      ? directoryCursor(positions[examined - 1], query)
       : null;
   return { items, nextCursor };
 }

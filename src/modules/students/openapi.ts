@@ -152,6 +152,14 @@ export const studentsPaths = {
       parameters: [
         {
           in: 'query',
+          name: 'q',
+          required: false,
+          description:
+            'Part of a priced service label, at least 3 characters, ignoring case, accents and extra whitespace. Blank returns the full list. Only matching services appear on filtered cards. Keep the same query when continuing.',
+          schema: { type: 'string', maxLength: maxLength.directorySearch },
+        },
+        {
+          in: 'query',
           name: 'cursor',
           required: false,
           schema: { type: 'string', minLength: 1, maxLength: 2048 },
@@ -167,7 +175,8 @@ export const studentsPaths = {
           },
         },
         400: {
-          description: 'Invalid or repeated cursor. Restart without a cursor.',
+          description:
+            'Invalid or repeated query or cursor. Restart without a cursor when changing the search.',
         },
       },
     },
