@@ -28,6 +28,7 @@ jest.mock('@/prisma/client', () => {
       findUnique: jest.fn(),
     },
     userProfile: { findUnique: jest.fn() },
+    studentPublicIdentity: { findUnique: jest.fn() },
     studentProfile: {
       findUnique: jest.fn(),
       create: jest.fn(),

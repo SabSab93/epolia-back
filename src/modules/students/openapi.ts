@@ -22,6 +22,7 @@ const publicationGaps = {
       'firstName',
       'lastName',
       'city',
+      'citySelection',
       'travelRadiusKm',
       'description',
       'specialty',
@@ -177,7 +178,7 @@ export const studentsPaths = {
     get: {
       summary: 'Get the authenticated student profile',
       description:
-        'missing lists what keeps the profile from being public (same values as the 409 of POST /api/student-profiles/me/publish). A VISIBLE profile with missing items is hidden until they are fixed.',
+        'Only complete drafts return publicationPreview for explicit confirmation. citySelection means the stored city is not a recognized municipality. missing lists what keeps the profile from being public (same values as the 409 of POST /api/student-profiles/me/publish). A VISIBLE profile with missing items is hidden until they are fixed.',
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       responses: {
@@ -191,7 +192,12 @@ export const studentsPaths = {
                   {
                     type: 'object',
                     required: ['missing'],
-                    properties: { missing: publicationGaps },
+                    properties: {
+                      missing: publicationGaps,
+                      publicationPreview: {
+                        $ref: '#/components/schemas/StudentPublicIdentity',
+                      },
+                    },
                   },
                 ],
               },
@@ -242,7 +248,22 @@ export const studentsPaths = {
     post: {
       summary: 'Publish the authenticated student profile',
       description:
-        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, at least one priced service chosen in the onboarding and allowed by a current education, and a valid school certificate. A profile that loses one later stays VISIBLE but is hidden until it is met again. Publishing a VISIBLE profile changes nothing.',
+        'Makes the profile public (VISIBLE). Required: first name, last name, city, travel radius, description, at least one priced service chosen in the onboarding and allowed by a current education, and a valid school certificate. A profile that loses one later stays VISIBLE but is hidden until it is met again. Publishing a VISIBLE profile changes nothing. A draft requires a known French municipality. Send the exact publicationPreview as publicIdentity to confirm. Without it, no public identity is stored.',
+      requestBody: {
+        required: false,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: {
+                publicIdentity: {
+                  $ref: '#/components/schemas/StudentPublicIdentity',
+                },
+              },
+            },
+          },
+        },
+      },
       tags: ['StudentProfile'],
       security: [{ bearerAuth: [] }],
       responses: {
@@ -262,7 +283,7 @@ export const studentsPaths = {
         404: { description: 'Student profile not found' },
         409: {
           description:
-            'PROFILE_NOT_PUBLISHABLE: missing lists what to complete',
+            'PROFILE_NOT_PUBLISHABLE lists missing fields. PUBLIC_IDENTITY_CHANGED requires reviewing a fresh preview before confirming again.',
           content: {
             'application/json': {
               schema: {
@@ -311,7 +332,8 @@ export const studentsPaths = {
       parameters: [{ $ref: '#/components/parameters/UserId' }],
       responses: {
         200: {
-          description: 'Student profile found. The travel radius is private.',
+          description:
+            'Student profile found. publicIdentity is omitted without a previously confirmed snapshot.',
           content: {
             'application/json': {
               schema: { $ref: '#/components/schemas/PublicStudentProfile' },

@@ -307,7 +307,7 @@ export const swaggerDocument = {
             type: 'string',
             enum: ['DRAFT'],
             description:
-              'Only DRAFT is accepted. Self-service publication is blocked until education verification is implemented (#55/#70). Suspension is decided by moderation: a suspended profile keeps its status.',
+              'Only DRAFT is accepted here. Use the publish endpoint to confirm public values. Only moderation can lift a suspension.',
             example: 'DRAFT',
           },
         },
@@ -319,7 +319,7 @@ export const swaggerDocument = {
         minimum: 1,
         maximum: 2147483647,
         description:
-          'Private preference in kilometers for in-person services. Null means unset. The API does not calculate distances or filter missions using this value yet.',
+          'Private current preference in kilometers. Only a confirmed snapshot can be public. Null means unset.',
         example: 8,
       },
       StudentProfileUpdate: {
@@ -335,7 +335,34 @@ export const swaggerDocument = {
           },
         ],
       },
-      PublicStudentProfile: {
+      StudentPublicIdentity: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['firstName', 'lastNameInitial', 'city', 'travelRadiusKm'],
+        properties: {
+          firstName: { type: 'string', example: 'Camille' },
+          lastNameInitial: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 1,
+            example: 'L',
+          },
+          city: {
+            type: 'string',
+            example: 'Grenoble',
+            description:
+              'Canonical French municipality name, without postcode or street address.',
+          },
+          travelRadiusKm: {
+            type: 'integer',
+            format: 'int32',
+            minimum: 1,
+            maximum: 2147483647,
+            example: 10,
+          },
+        },
+      },
+      StudentProfileSummary: {
         type: 'object',
         required: [
           'userId',
@@ -358,9 +385,22 @@ export const swaggerDocument = {
           updatedAt: { type: 'string', format: 'date-time' },
         },
       },
+      PublicStudentProfile: {
+        allOf: [
+          { $ref: '#/components/schemas/StudentProfileSummary' },
+          {
+            type: 'object',
+            properties: {
+              publicIdentity: {
+                $ref: '#/components/schemas/StudentPublicIdentity',
+              },
+            },
+          },
+        ],
+      },
       OwnStudentProfile: {
         allOf: [
-          { $ref: '#/components/schemas/PublicStudentProfile' },
+          { $ref: '#/components/schemas/StudentProfileSummary' },
           {
             type: 'object',
             required: ['travelRadiusKm'],

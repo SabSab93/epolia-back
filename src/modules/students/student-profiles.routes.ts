@@ -10,9 +10,10 @@ import {
   removeIneligibleSpecialties,
 } from '@/modules/students/eligibility';
 import {
-  findPublicationGaps,
+  readPublication,
   getPublicStudentProfile,
 } from '@/modules/students/publication';
+import { assertIdentityConfirmation } from '@/modules/students/public-identity';
 import { requireStudent } from '@/modules/students/require-student';
 import {
   assertStudentDraft,
@@ -180,12 +181,16 @@ studentProfilesRouter.get(
 
     // What still keeps the profile from being public. A published profile
     // with missing items stays VISIBLE but is hidden until they are fixed.
-    const missing = await findPublicationGaps(prisma, profile);
+    const { missing, preview } = await readPublication(prisma, profile);
 
     response
       .set('Cache-Control', 'private, no-store')
       .status(200)
-      .json({ ...profile, missing });
+      .json({
+        ...profile,
+        missing,
+        ...(preview && { publicationPreview: preview }),
+      });
   },
 );
 
@@ -206,7 +211,17 @@ studentProfilesRouter.get(
           request.params.userId,
         );
 
+        const identity = await tx.studentPublicIdentity.findUnique({
+          where: { studentId: profile.userId },
+          select: {
+            firstName: true,
+            lastNameInitial: true,
+            city: true,
+            travelRadiusKm: true,
+          },
+        });
         return {
+          ...(identity && { publicIdentity: identity }),
           userId: profile.userId,
           domainId: profile.domainId,
           title: profile.title,
@@ -231,10 +246,19 @@ studentProfilesRouter.get(
 studentProfilesRouter.post(
   '/student-profiles/me/publish',
   requireAuth,
-  async (_request, response) => {
+  async (request, response) => {
     const authUser = requireStudent(response);
 
+    const confirmation: unknown = request.body?.publicIdentity;
     const profile = await prisma.$transaction(async (tx) => {
+      // Exclude anonymization and role removal before taking the student lock.
+      const owner = await tx.$queryRaw<{ id: string }[]>`
+        SELECT u.id FROM users u JOIN user_roles r ON r.user_id = u.id
+        WHERE u.id = ${authUser.id}::uuid AND u.status = 'ACTIVE' AND r.role = 'STUDENT'
+        FOR SHARE OF u, r
+      `;
+      if (owner?.length === 0)
+        throw new AppError(403, 'FORBIDDEN', 'Inactive student');
       const existingProfile = await lockStudentProfile(tx, authUser.id);
       if (existingProfile.status === ProfileStatus.SUSPENDED) {
         throw suspendedProfile();
@@ -244,14 +268,26 @@ studentProfilesRouter.post(
         // requirement is reported by GET /student-profiles/me.
         return existingProfile;
       }
-      const missing = await findPublicationGaps(tx, existingProfile);
-      if (missing.length > 0) {
+      // The city autosave holds the student lock before updating the shared profile.
+      const locked = await tx.$queryRaw<{ user_id: string }[]>`
+        SELECT user_id FROM user_profiles WHERE user_id = ${authUser.id}::uuid FOR SHARE
+      `;
+      const { missing, preview } = await readPublication(tx, existingProfile);
+
+      if (missing.length > 0 || locked?.length === 0) {
         throw new AppError(
           409,
           'PROFILE_NOT_PUBLISHABLE',
           'The profile is not complete enough to be published',
           { missing },
         );
+      }
+      // A legacy request has no confirmation and must never add public data.
+      if (confirmation !== undefined) {
+        assertIdentityConfirmation(confirmation, preview);
+        await tx.studentPublicIdentity.create({
+          data: { studentId: authUser.id, ...preview },
+        });
       }
       return tx.studentProfile.update({
         where: { userId: authUser.id },
