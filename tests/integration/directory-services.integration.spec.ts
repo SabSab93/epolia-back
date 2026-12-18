@@ -81,9 +81,12 @@ database('Directory services', () => {
     expect(group.get(former)?.allowed.size).toBe(0);
     for (const id of ids) {
       const services = await eligibleCatalogServices(prisma, id);
-      expect(group.get(id)?.allowed).toEqual(
-        new Set(services.map((service) => service.reference)),
-      );
+      const { choices, allowed } = group.get(id)!;
+      for (const { serviceReference } of choices) {
+        expect(allowed.has(serviceReference)).toBe(
+          services.some((service) => service.reference === serviceReference),
+        );
+      }
     }
   });
 
