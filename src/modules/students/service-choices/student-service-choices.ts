@@ -2,7 +2,7 @@ import type { PricingType, Prisma } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import {
   catalogServiceDomainId,
-  getCatalogOffer,
+  currentCatalogOfferIds,
 } from '@/modules/catalog/education-directory';
 import {
   currentEducationWhere,
@@ -40,34 +40,44 @@ export function readServiceReference(value: unknown) {
   return reference;
 }
 
-export async function eligibleCatalogServices(
+export async function currentCatalogEducations(
   tx: Prisma.TransactionClient,
-  studentId: string,
+  studentIds: string[],
+  at: Date,
 ) {
-  const current = currentEducationWhere(studentId);
+  const current = currentEducationWhere(studentIds, at);
   const educations = await tx.studentEducation.findMany({
     where: {
-      studentId,
+      studentId: current.studentId,
       startDate: current.startDate,
       OR: [{ endDate: current.endDate }, { endDate: null }],
       source: 'CATALOG',
       catalogOfferId: { not: null },
     },
-    select: { catalogOfferId: true },
+    select: { studentId: true, catalogOfferId: true },
   });
-  const offerIds = new Set(
-    educations.flatMap(({ catalogOfferId }) =>
-      catalogOfferId ? [catalogOfferId] : [],
-    ),
+  const ids = educations.flatMap((row) =>
+    row.catalogOfferId ? [row.catalogOfferId] : [],
   );
-  // A directory reimport can remove an offer while its candidate mappings
-  // and a student's saved education remain in the database.
-  const currentOffers = await Promise.all(
-    [...offerIds].map((offerId) => getCatalogOffer(offerId, tx)),
+  if (!ids.length) return [];
+  const active = await currentCatalogOfferIds(tx, ids);
+  return educations.flatMap(({ studentId, catalogOfferId }) =>
+    catalogOfferId && active.has(catalogOfferId)
+      ? [{ studentId, offerId: catalogOfferId }]
+      : [],
   );
-  const currentIds = currentOffers.flatMap((offer) =>
-    offer ? [offer.id] : [],
+}
+
+export async function eligibleCatalogServices(
+  tx: Prisma.TransactionClient,
+  studentId: string,
+) {
+  const educations = await currentCatalogEducations(
+    tx,
+    [studentId],
+    new Date(),
   );
+  const currentIds = educations.map(({ offerId }) => offerId);
   if (!currentIds.length) return [];
   return tx.nonCesuServiceCandidate.findMany({
     where: { offers: { some: { offerId: { in: currentIds } } } },

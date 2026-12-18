@@ -41,14 +41,14 @@ export async function lockStudentProfile(
 // PostgreSQL DATE values are civil dates represented at midnight UTC.
 // Incomplete declarations remain editable drafts, but grant no eligibility.
 export function currentEducationWhere(
-  studentId: string,
+  studentId: string | string[],
   at: Date = new Date(),
 ): Prisma.StudentEducationWhereInput {
   const today = new Date(
     Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()),
   );
   return {
-    studentId,
+    studentId: Array.isArray(studentId) ? { in: studentId } : studentId,
     startDate: { lte: today },
     endDate: { gte: today },
   };
