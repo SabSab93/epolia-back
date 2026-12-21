@@ -350,7 +350,10 @@ describe('Student profile routes', () => {
   });
 
   it('returns the authenticated student profile', async () => {
-    prismaMock.studentProfile.findUnique.mockResolvedValue(profileMock);
+    prismaMock.studentProfile.findUnique.mockResolvedValue({
+      ...profileMock,
+      availabilities: [{ id: 'private-slot' }],
+    });
 
     const response = await request(createTestApp())
       .get('/api/student-profiles/me')
@@ -361,12 +364,21 @@ describe('Student profile routes', () => {
       userId: userMock.id,
       title: 'Developpeuse web',
       travelRadiusKm: 8,
+      hasPastAvailability: true,
       missing: [],
     });
+    expect(response.body).not.toHaveProperty('availabilities');
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(prismaMock.studentProfile.findUnique).toHaveBeenCalledWith({
       where: {
         userId: userMock.id,
+      },
+      include: {
+        availabilities: {
+          where: { endsAt: { lte: expect.any(Date) } },
+          select: { id: true },
+          take: 1,
+        },
       },
     });
   });
@@ -386,6 +398,7 @@ describe('Student profile routes', () => {
       serviceSelectionRevision: 2,
     });
     expect(response.body).not.toHaveProperty('travelRadiusKm');
+    expect(response.body).not.toHaveProperty('hasPastAvailability');
     // Public read: no SELECT ... FOR UPDATE on the profile, but one
     // consistent snapshot for all its reads.
     expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
@@ -878,6 +891,7 @@ describe('Student profile routes', () => {
     it('tells the owner what keeps a published profile hidden', async () => {
       prismaMock.studentProfile.findUnique.mockResolvedValue({
         ...profileMock,
+        availabilities: [],
         description: null,
       });
 
