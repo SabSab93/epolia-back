@@ -1,3 +1,4 @@
+import { activeEducation } from '@/modules/students/educations/student-education-access';
 import { Prisma, ProfileStatus } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 
@@ -48,6 +49,7 @@ export function currentEducationWhere(
     Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()),
   );
   return {
+    ...activeEducation,
     studentId: Array.isArray(studentId) ? { in: studentId } : studentId,
     startDate: { lte: today },
     endDate: { gte: today },

@@ -25,7 +25,7 @@ export const maxLength = {
   portfolioStepContent: 500,
 } as const;
 
-export const maxEducationsPerStudent = 20;
+export const maxEducationsPerStudent = 1;
 
 export const maxPortfolioItemsPerStudent = 20;
 

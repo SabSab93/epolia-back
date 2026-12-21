@@ -52,6 +52,7 @@ export function certificateRenewalDates(validUntil: Date) {
 }
 
 export const studentVerificationValiditySelect = {
+  educationId: true,
   status: true,
   validFrom: true,
   validUntil: true,
@@ -116,6 +117,8 @@ export function certificateCoverage(
   const renewalPendingInTime =
     deadline != null &&
     newest?.status === VerificationStatus.PENDING &&
+    !!certificate?.educationId &&
+    newest.educationId === certificate.educationId &&
     parisDate(newest.createdAt) <= deadline &&
     newest.createdAt > studentDocumentReviewCutoff(now);
 
@@ -137,6 +140,32 @@ export function certificateCoverage(
   };
 }
 
+const certificateContextSelect = {
+  ...studentVerificationValiditySelect,
+  catalogOfferId: true,
+  education: { select: { studentId: true, catalogOfferId: true, state: true } },
+  student: {
+    select: {
+      _count: { select: { educations: { where: { state: 'SUBMITTED' } } } },
+    },
+  },
+} satisfies Prisma.StudentVerificationSelect;
+
+export function coversEducation(
+  certificate: Prisma.StudentVerificationGetPayload<{
+    select: typeof certificateContextSelect;
+  }> | null,
+  studentId: string,
+) {
+  return (
+    !!certificate?.educationId &&
+    certificate.education?.studentId === studentId &&
+    certificate.education.state === 'VERIFIED' &&
+    certificate.catalogOfferId === certificate.education.catalogOfferId &&
+    !certificate.student._count.educations
+  );
+}
+
 export async function readCertificateContext(
   db: Prisma.TransactionClient,
   studentId: string,
@@ -145,7 +174,7 @@ export async function readCertificateContext(
   const newest = await db.studentVerification.findFirst({
     where: { studentId },
     orderBy: studentVerificationOrder,
-    select: studentVerificationValiditySelect,
+    select: certificateContextSelect,
   });
   if (!newest) return { newest, approved: null };
   const today = parisDate(now);
@@ -160,7 +189,7 @@ export async function readCertificateContext(
   const approved = await db.studentVerification.findFirst({
     where: { studentId, ...currentCertificateWhere(today) },
     orderBy: studentVerificationOrder,
-    select: studentVerificationValiditySelect,
+    select: certificateContextSelect,
   });
   return { newest, approved };
 }

@@ -499,7 +499,7 @@ export const studentsPaths = {
     get: {
       summary: 'List authenticated student educations',
       description:
-        'Most recent start date first. Undated educations appear last. Without pagination parameters, all owned educations are returned.',
+        'Active education only. editLock is PENDING during review, VERIFIED after approval, otherwise null. Older accounts may have multiple entries.',
       tags: ['StudentEducation'],
       security: [{ bearerAuth: [] }],
       parameters: [
@@ -589,8 +589,37 @@ export const studentsPaths = {
         503: { description: 'Education directory unavailable' },
         409: {
           description:
-            'EDUCATION_LIMIT_REACHED for more than 20 educations, or STUDENT_PROFILE_NOT_DRAFT',
+            'EDUCATION_LIMIT_REACHED for a second active education, or STUDENT_PROFILE_NOT_DRAFT',
         },
+      },
+    },
+  },
+  '/api/student-educations/{educationId}/replacement': {
+    put: {
+      summary: 'Prepare a private replacement of a verified education',
+      description:
+        'Use the returned id for a new document submission. Only a successful submission hides the profile. Preparing a replacement invalidates earlier drafts.',
+      tags: ['StudentEducation'],
+      security: [{ bearerAuth: [] }],
+      parameters: [{ $ref: '#/components/parameters/EducationId' }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/StudentEducationInput' },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description:
+            'Private education id, title, school and current services with prices and compatibility',
+        },
+        400: { description: 'Invalid education or missing start date' },
+        401: { description: 'Authentication required' },
+        403: { description: 'Student role required' },
+        404: { description: 'Education offer not found' },
+        409: { description: 'Education changed, unchanged or pending review' },
       },
     },
   },
@@ -628,6 +657,7 @@ export const studentsPaths = {
           description:
             'Owned education, student profile, catalog offer or study field not found',
         },
+        409: { description: 'Education is under review or verified' },
         503: { description: 'Education directory unavailable' },
       },
     },
@@ -646,6 +676,7 @@ export const studentsPaths = {
         401: { description: 'Authentication required' },
         403: { description: 'Student role required' },
         404: { description: 'Owned education or student profile not found' },
+        409: { description: 'Education is under review or verified' },
       },
     },
   },
