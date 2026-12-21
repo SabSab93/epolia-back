@@ -580,6 +580,7 @@ describe('Auth routes', () => {
         id: true,
         email: true,
         emailVerifiedAt: true,
+        sessionVersion: true,
         status: true,
         birthDate: true,
         roles: {

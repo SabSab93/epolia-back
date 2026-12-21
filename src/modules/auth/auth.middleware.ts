@@ -10,6 +10,7 @@ import { prisma } from '@/prisma/client';
 type JwtPayload = {
   sub?: string;
   roles?: UserRole[];
+  sessionVersion?: number;
 };
 
 /**
@@ -66,6 +67,7 @@ async function authenticate(
         id: true,
         email: true,
         emailVerifiedAt: true,
+        sessionVersion: true,
         status: true,
         birthDate: true,
         roles: {
@@ -76,7 +78,8 @@ async function authenticate(
       },
     });
 
-    if (!user) {
+    // Tokens issued before session versioning belong to the initial version.
+    if (!user || (payload.sessionVersion ?? 0) !== (user.sessionVersion ?? 0)) {
       next(new AppError(401, 'UNAUTHORIZED', 'Authentication required'));
       return;
     }
@@ -105,6 +108,7 @@ async function authenticate(
       id: user.id,
       email: user.email,
       emailVerified: Boolean(user.emailVerifiedAt),
+      sessionVersion: user.sessionVersion,
       roles: user.roles.map((role) => role.role),
     } satisfies AuthUser;
 

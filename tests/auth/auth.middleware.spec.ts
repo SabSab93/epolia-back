@@ -8,6 +8,7 @@ import {
   requireAuthAllowUnverified,
 } from '@/modules/auth/auth.middleware';
 import { errorHandler } from '@/middlewares/error.middleware';
+import { createSession } from '@/modules/auth/session';
 import { prisma } from '@/prisma/client';
 
 jest.mock('@/prisma/client', () => ({
@@ -23,6 +24,7 @@ function accountWith(emailVerifiedAt: Date | null) {
     id: userId,
     email: 'student@example.com',
     emailVerifiedAt,
+    sessionVersion: 0,
     status: AccountStatus.ACTIVE,
     birthDate: new Date('2000-01-01T00:00:00Z'),
     roles: [{ role: UserRole.STUDENT }],
@@ -50,6 +52,30 @@ describe('Auth middleware', () => {
   beforeEach(() => {
     findUser.mockReset();
   });
+
+  it.each([requireAuth, requireAuthAllowUnverified])(
+    'accepts legacy tokens until the first session renewal on %p',
+    async (middleware) => {
+      const app = appWith(middleware);
+      const original = accountWith(new Date());
+      const legacy = bearer();
+      const initial = 'Bearer ' + createSession(original).accessToken;
+      const read = (token: string) =>
+        request(app).get('/protected').set('Authorization', token);
+
+      findUser.mockResolvedValue(original);
+      await read(legacy).expect(200);
+      await read(initial).expect(200);
+
+      const renewed = { ...original, sessionVersion: 1 };
+      findUser.mockResolvedValue(renewed);
+      await read(legacy).expect(401);
+      await read(initial).expect(401);
+      const session = createSession(renewed);
+      expect(session.user).not.toHaveProperty('sessionVersion');
+      await read('Bearer ' + session.accessToken).expect(200);
+    },
+  );
 
   it('refuses a token signed with another algorithm', async () => {
     findUser.mockResolvedValue(accountWith(new Date('2026-11-01')));

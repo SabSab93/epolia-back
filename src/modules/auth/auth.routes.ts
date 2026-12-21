@@ -211,7 +211,10 @@ authRouter.get(
     const verificationRetryAfterSeconds = user.emailVerified
       ? undefined
       : await verificationCooldown(user.id);
-    response.status(200).json({ ...user, verificationRetryAfterSeconds });
+    const { id, email, emailVerified, roles } = user;
+    response
+      .status(200)
+      .json({ id, email, emailVerified, roles, verificationRetryAfterSeconds });
   },
 );
 
@@ -244,8 +247,8 @@ authRouter.post('/auth/roles', requireAuth, async (request, response) => {
     );
   }
 
-  const { id: userId } = getAuthUser(response);
-  const user = await activateUserRole(userId, role);
+  const { id, sessionVersion } = getAuthUser(response);
+  const user = await activateUserRole(id, role, sessionVersion);
 
   response.status(200).json(createSession(user));
 });

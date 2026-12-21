@@ -24,6 +24,7 @@ const account = {
   id: '0f2f2c96-8f55-4a42-86ad-b9d9981edb34',
   email: 'user@example.com',
   status: AccountStatus.ACTIVE,
+  sessionVersion: 0,
   emailVerifiedAt: new Date(),
   birthDate: new Date('2000-01-01'),
   roles: [{ role: UserRole.CUSTOMER }],
@@ -48,6 +49,21 @@ describe('Activating a role on the authenticated account', () => {
     db.$transaction.mockImplementation((callback: (tx: typeof db) => unknown) =>
       callback(db),
     );
+  });
+
+  it('does not renew a session revoked before role activation', async () => {
+    db.user.findUnique
+      .mockResolvedValueOnce(account)
+      .mockResolvedValueOnce(null);
+    await request(app)
+      .post('/api/auth/roles')
+      .set('Authorization', authorization())
+      .send({ role: UserRole.STUDENT })
+      .expect(401);
+    expect(db.user.findUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { id: account.id, sessionVersion: 0 } }),
+    );
+    expect(db.userRoleAssignment.createMany).not.toHaveBeenCalled();
   });
 
   it('retries a serialization conflict and returns the updated roles', async () => {
