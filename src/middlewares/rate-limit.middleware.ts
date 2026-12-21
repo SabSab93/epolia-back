@@ -11,12 +11,13 @@ function limitRequests(
   windowMs: number,
   limit: number,
   skipSuccessfulRequests = false,
+  standardHeaders: false | 'draft-8' = 'draft-8',
 ) {
   return rateLimit({
     windowMs,
     limit,
     skipSuccessfulRequests,
-    standardHeaders: 'draft-8',
+    standardHeaders,
     legacyHeaders: false,
     handler: (_request, _response, next) => {
       next(
@@ -28,6 +29,8 @@ function limitRequests(
 
 /** Every API route: stops a single client from flooding the server. */
 export const apiRateLimit = limitRequests(oneMinute, 120);
+// Cached tiles must not include client-specific rate limit headers.
+export const mapTileRateLimit = limitRequests(oneMinute, 120, false, false);
 
 /** Login: only failed attempts count, to slow down password guessing. */
 export const loginRateLimit = limitRequests(fifteenMinutes, 10, true);
