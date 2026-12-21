@@ -203,6 +203,39 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
     },
   );
 
+  it('reports ended slots only to their owner without changing publication requirements', async () => {
+    const owner = await createStudentWithoutCertificate();
+    const other = await createStudentWithoutCertificate();
+    const read = (token: string) =>
+      request(app)
+        .get('/api/student-profiles/me')
+        .set('Authorization', token)
+        .expect(200);
+    const initial = await read(owner.token);
+    expect(initial.body.hasPastAvailability).toBe(false);
+    const startsAt = new Date(Date.now() + dayMs);
+    await prisma.studentAvailability.create({
+      data: {
+        studentId: owner.id,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 3600000),
+      },
+    });
+    expect((await read(owner.token)).body.hasPastAvailability).toBe(false);
+    await prisma.studentAvailability.create({
+      data: {
+        studentId: owner.id,
+        startsAt: new Date(Date.now() - dayMs),
+        endsAt: new Date(Date.now() - dayMs + 3600000),
+      },
+    });
+    const after = await read(owner.token);
+    expect(after.body.hasPastAvailability).toBe(true);
+    expect(after.body).not.toHaveProperty('availabilities');
+    expect(after.body.missing).toEqual(initial.body.missing);
+    expect((await read(other.token)).body.hasPastAvailability).toBe(false);
+  });
+
   it('allows automatic saves only with a valid draft precondition', async () => {
     const { token } = await createStudentWithoutCertificate();
     await request(app)

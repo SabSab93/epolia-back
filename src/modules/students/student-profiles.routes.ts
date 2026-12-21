@@ -194,6 +194,13 @@ studentProfilesRouter.get(
       where: {
         userId: authUser.id,
       },
+      include: {
+        availabilities: {
+          where: { endsAt: { lte: new Date() } },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
 
     if (!profile) {
@@ -206,13 +213,15 @@ studentProfilesRouter.get(
 
     // What still keeps the profile from being public. A published profile
     // with missing items stays VISIBLE but is hidden until they are fixed.
-    const { missing, preview } = await readPublication(prisma, profile);
+    const { availabilities, ...ownProfile } = profile;
+    const { missing, preview } = await readPublication(prisma, ownProfile);
 
     response
       .set('Cache-Control', 'private, no-store')
       .status(200)
       .json({
-        ...profile,
+        ...ownProfile,
+        hasPastAvailability: availabilities.length > 0,
         missing,
         ...(preview && { publicationPreview: preview }),
       });

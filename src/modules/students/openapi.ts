@@ -236,8 +236,13 @@ export const studentsPaths = {
                   { $ref: '#/components/schemas/OwnStudentProfile' },
                   {
                     type: 'object',
-                    required: ['missing'],
+                    required: ['missing', 'hasPastAvailability'],
                     properties: {
+                      hasPastAvailability: {
+                        type: 'boolean',
+                        description:
+                          'At least one saved time slot has ended. Used only when resuming onboarding.',
+                      },
                       missing: publicationGaps,
                       publicationPreview: {
                         $ref: '#/components/schemas/StudentPublicIdentity',
