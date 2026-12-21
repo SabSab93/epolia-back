@@ -3,6 +3,7 @@ import { prisma } from '@/prisma/client';
 import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
 import {
   meetPublicationRequirements,
+  confirmedEducation,
   removeOnboardingCatalogs,
 } from '@root/tests/integration/publication-requirements';
 
@@ -39,6 +40,7 @@ export async function directoryStudent(
       data: {
         studentId: id,
         status: 'APPROVED',
+        ...(await confirmedEducation(id)),
         validFrom: new Date(Date.now() - 86400000),
         validUntil,
         ...certificateRenewalDates(validUntil),

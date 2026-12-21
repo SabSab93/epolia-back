@@ -22,6 +22,20 @@ export async function fillPublicationTexts(studentId: string) {
   });
 }
 
+export async function confirmedEducation(studentId: string) {
+  const education = await prisma.studentEducation.findFirstOrThrow({
+    where: { studentId, source: 'CATALOG' },
+  });
+  await prisma.studentEducation.update({
+    where: { id: education.id },
+    data: { state: 'VERIFIED' },
+  });
+  return {
+    educationId: education.id,
+    catalogOfferId: education.catalogOfferId,
+  };
+}
+
 // One "hors Cesu" service seeded by the migrations.
 const serviceReference = 192;
 // Programs created here, removed by removeOnboardingCatalogs.

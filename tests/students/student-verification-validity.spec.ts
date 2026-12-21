@@ -9,6 +9,7 @@ import {
 
 const validUntil = new Date('2027-03-31');
 const approved = {
+  educationId: 'original-education',
   status: VerificationStatus.APPROVED,
   validFrom: new Date('2026-09-01'),
   validUntil,
@@ -68,6 +69,13 @@ it('keeps a timely renewal visible only while it is pending and within the revie
     createdAt: new Date('2027-04-30T21:59:00Z'),
   };
   const nextDay = new Date('2027-04-30T22:00:00Z');
+  expect(
+    certificateCoverage(
+      approved,
+      { ...pending, educationId: 'new-education' },
+      nextDay,
+    ).allowsPublicProfile,
+  ).toBe(false);
   expect(dateOnly(parisDate(nextDay))).toBe('2027-05-01');
   expect(
     certificateCoverage(approved, pending, nextDay).allowsPublicProfile,

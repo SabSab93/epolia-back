@@ -39,6 +39,7 @@ database('GET /api/student-profiles', () => {
       items: [
         {
           userId: id,
+          education: 'Formation de test',
           publicIdentity: {
             firstName: 'Lena',
             lastNameInitial: 'S',
