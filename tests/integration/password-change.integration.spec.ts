@@ -14,7 +14,7 @@ const databaseTests = process.env.CATALOG_TEST_DATABASE_URL
   ? describe
   : describe.skip;
 const legacy = 'shortest';
-const replacement = 'a'.repeat(15);
+const replacement = 'a'.repeat(8);
 
 function change(
   token: string,
@@ -81,9 +81,9 @@ databaseTests('Password changes with PostgreSQL', () => {
       null,
       15,
       '',
-      'a'.repeat(14),
+      'a'.repeat(7),
       'a'.repeat(129),
-      '😀'.repeat(8),
+      '😀'.repeat(7),
     ]) {
       const error = await change(token, 'wrong', invalid).expect(400);
       expect(error.body.code).toBe('VALIDATION_ERROR');
@@ -96,7 +96,7 @@ databaseTests('Password changes with PostgreSQL', () => {
     await me(token).expect(200);
   });
 
-  it('changes a legacy password, revokes old tokens and keeps new role and login sessions usable', async () => {
+  it('accepts eight characters, revokes old tokens and keeps new role and login sessions usable', async () => {
     const { token, email } = await account();
     const second = await login(email, legacy).expect(200);
     const other = await account();

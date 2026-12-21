@@ -1,3 +1,5 @@
+import { minPasswordLength } from '@/modules/auth/password';
+
 export const authPaths = {
   '/api/auth/register': {
     post: {
@@ -28,7 +30,7 @@ export const authPaths = {
                 },
                 password: {
                   type: 'string',
-                  minLength: 8,
+                  minLength: minPasswordLength,
                   maxLength: 128,
                   example: 'password123',
                 },
@@ -142,7 +144,7 @@ export const authPaths = {
                 newPassword: {
                   type: 'string',
                   format: 'password',
-                  minLength: 15,
+                  minLength: minPasswordLength,
                   maxLength: 128,
                 },
               },
