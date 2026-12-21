@@ -227,6 +227,7 @@ export async function anonymizeUser(adminId: string, userId: string) {
     await tx.emailVerificationCode.deleteMany({
       where: { userId },
     });
+    await tx.passwordRecovery.deleteMany({ where: { userId } });
 
     // Personal data shown on the profiles.
     await tx.userProfile.deleteMany({ where: { userId } });
