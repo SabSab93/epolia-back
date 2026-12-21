@@ -90,6 +90,10 @@ Seul `GET /api/users/:userId/student-profile` peut exposer `publicIdentity` apr�
 
 Appliquer la migration `20261218110000_confirm_student_public_identity` avant le démarrage de cette version. Elle ne recopie aucune donnée existante. Le contrôle des communes utilise une copie locale du [référentiel de l’API Découpage administratif](https://geo.api.gouv.fr/communes?fields=nom,codeDepartement,codesPostaux&format=json) récupérée le 18 décembre 2026. Pour l’actualiser, exécuter `node scripts/refresh-french-cities.mjs`, vérifier les changements et mettre à jour la date. Aucune saisie personnelle ne part vers le référentiel.
 
+### Études et justificatif
+
+Le [cadrage des changements de formation en V1](STUDENT_EDUCATION_CHANGES.md) précise quand protéger les études et comment distinguer un changement de cursus d’un renouvellement.
+
 ### Suggestions étudiantes
 
 Le [cadrage des suggestions de catalogue](CATALOG_SUGGESTIONS.md) distingue les signalements privés des modifications du catalogue officiel.
