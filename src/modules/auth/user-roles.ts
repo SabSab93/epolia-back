@@ -7,13 +7,15 @@ import { prisma } from '@/prisma/client';
 export async function activateUserRole(
   userId: string,
   role: typeof UserRole.STUDENT | typeof UserRole.CUSTOMER,
+  sessionVersion: number,
 ) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await prisma.$transaction(
         async (tx) => {
           const current = await tx.user.findUnique({
-            where: { id: userId },
+            // A concurrent password change must not let an old request renew its access.
+            where: { id: userId, sessionVersion },
             select: {
               status: true,
               birthDate: true,

@@ -109,6 +109,7 @@ model User {
   /// Payment provider (Mangopay) user id, not a login provider. See README "Moyens de connexion".
   providerUserId      String?       @unique @map("provider_user_id")
   passwordHash        String?       @map("password_hash")
+  sessionVersion      Int           @default(0) @map("session_version")
   birthDate           DateTime?     @map("birth_date") @db.Date
   status              AccountStatus @default(ACTIVE)
   emailVerifiedAt     DateTime?     @map("email_verified_at") @db.Timestamptz(6)

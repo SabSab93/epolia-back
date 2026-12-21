@@ -6,6 +6,7 @@ export type AuthUser = {
   id: string;
   email: string | null;
   emailVerified: boolean;
+  sessionVersion: number;
   roles: UserRole[];
 };
 

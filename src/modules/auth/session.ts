@@ -6,6 +6,7 @@ export const sessionUserSelect = {
   id: true,
   email: true,
   emailVerifiedAt: true,
+  sessionVersion: true,
   status: true,
   roles: { select: { role: true } },
 } satisfies Prisma.UserSelect;
@@ -16,6 +17,7 @@ function createToken(user: SessionUser) {
   return jwt.sign(
     {
       sub: user.id,
+      sessionVersion: user.sessionVersion,
       roles: user.roles.map((role) => role.role),
     },
     config.jwtSecret,
