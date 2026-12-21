@@ -15,6 +15,7 @@ const batchSize = 50;
 const retentionSelect = {
   id: true,
   studentId: true,
+  educationId: true,
   status: true,
   validFrom: true,
   validUntil: true,
@@ -60,6 +61,7 @@ async function coverageEndedOn(
   const renewals = await db.studentVerification.findMany({
     where: {
       studentId: verification.studentId,
+      educationId: verification.educationId,
       OR: [
         { createdAt: { gt: createdAt } },
         { createdAt, id: { gt: verification.id } },

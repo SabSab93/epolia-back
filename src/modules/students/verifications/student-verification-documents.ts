@@ -7,7 +7,12 @@ import {
 } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import { deleteStudentVerificationAuditLogs } from '@/modules/admin-users/admin-audit';
-import { unpublishStudentProfile } from '@/modules/students/eligibility';
+import { assertSingleEducation } from '@/modules/students/educations/student-education-access';
+import { educationConflict } from '@/modules/students/educations/student-education-change';
+import {
+  lockStudentProfile,
+  unpublishStudentProfile,
+} from '@/modules/students/eligibility';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import {
   deleteStudentDocument,
@@ -51,7 +56,7 @@ async function findEducation(
 ) {
   const education = await db.studentEducation.findUnique({
     where: { id: educationId, studentId },
-    select: { catalogOfferId: true },
+    select: { catalogOfferId: true, state: true, updatedAt: true },
   });
   if (!education) {
     throw new AppError(
@@ -60,15 +65,19 @@ async function findEducation(
       'Student education not found',
     );
   }
+  if (education.state === 'ARCHIVED') throw educationConflict();
   return education;
 }
 
 async function assertCanSubmit(
   db: Prisma.TransactionClient,
   studentId: string,
+  educationId: string,
   validUntil: Date,
   now: Date,
 ) {
+  const education = await findEducation(db, studentId, educationId);
+  await assertSingleEducation(db, studentId);
   const today = parisDate(now);
   if (validUntil < today) {
     throw new AppError(
@@ -88,8 +97,22 @@ async function assertCanSubmit(
       'A verification request is already pending',
     );
   }
-  const previous =
+  const replacement =
+    education.state === 'PROPOSED' || education.state === 'SUBMITTED';
+  if (replacement) return { education, replacement, keepVisibility: false };
+  const change = await db.studentEducation.findFirst({
+    where: { studentId, state: 'SUBMITTED' },
+    select: { id: true },
+  });
+  if (change) throw educationConflict();
+  const lastApproval =
     newest?.status === VerificationStatus.APPROVED ? newest : approved;
+  const previous =
+    lastApproval?.educationId && education.state === 'VERIFIED'
+      ? lastApproval
+      : null;
+  if (previous?.educationId && previous.educationId !== educationId)
+    throw educationConflict();
   if (previous?.reminderOn && previous.reminderOn > today) {
     throw new AppError(
       409,
@@ -104,10 +127,13 @@ async function assertCanSubmit(
       'Renewal must extend the approved end date',
     );
   }
-  return (
-    Boolean(previous?.validUntil) &&
-    certificateCoverage(approved, newest, now).allowsPublicProfile
-  );
+  return {
+    education,
+    replacement,
+    keepVisibility:
+      Boolean(previous?.validUntil) &&
+      certificateCoverage(approved, newest, now).allowsPublicProfile,
+  };
 }
 
 export async function submitStudentVerification(
@@ -116,8 +142,13 @@ export async function submitStudentVerification(
   validity: { validFrom: Date; validUntil: Date },
   document: { type: StudentDocumentType; body: Buffer; extension: string },
 ) {
-  await findEducation(prisma, studentId, educationId);
-  await assertCanSubmit(prisma, studentId, validity.validUntil, new Date());
+  const initial = await assertCanSubmit(
+    prisma,
+    studentId,
+    educationId,
+    validity.validUntil,
+    new Date(),
+  );
 
   const scanStatus = await scanStudentDocument(document.body);
   if (scanStatus === 'UNAVAILABLE') {
@@ -156,6 +187,7 @@ export async function submitStudentVerification(
       if (!account.count || !role) {
         throw new AppError(403, 'FORBIDDEN', 'Active student account required');
       }
+      await lockStudentProfile(tx, studentId);
       const now = new Date();
       // Re-read coverage after serializing expiry with any decision on the old request.
       await tx.studentVerification.updateMany({
@@ -166,13 +198,24 @@ export async function submitStudentVerification(
         },
         data: expiredStudentVerificationDecision,
       });
-      const keepVisibility = await assertCanSubmit(
+      const { education, replacement, keepVisibility } = await assertCanSubmit(
         tx,
         studentId,
+        educationId,
         validity.validUntil,
         now,
       );
-      const education = await findEducation(tx, studentId, educationId);
+      if (
+        initial.education.updatedAt.getTime() !== education.updatedAt.getTime()
+      )
+        throw educationConflict();
+      if (replacement && scanStatus === 'DETECTED') {
+        throw new AppError(
+          422,
+          'STUDENT_DOCUMENT_DETECTED',
+          detectedDocumentReason,
+        );
+      }
 
       if (storageKey) {
         const reservation =
@@ -194,6 +237,16 @@ export async function submitStudentVerification(
             'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
             'Document upload expired',
           );
+        }
+        if (replacement) {
+          await tx.studentEducation.updateMany({
+            where: { studentId, state: 'SUBMITTED', id: { not: educationId } },
+            data: { state: 'ARCHIVED' },
+          });
+          await tx.studentEducation.update({
+            where: { id: educationId },
+            data: { state: 'SUBMITTED' },
+          });
         }
         if (!keepVisibility) await unpublishStudentProfile(tx, studentId);
       }

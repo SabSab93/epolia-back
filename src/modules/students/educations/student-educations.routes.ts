@@ -1,3 +1,10 @@
+import {
+  activeEducation,
+  editableEducation,
+  educationLock,
+  pendingReview,
+} from '@/modules/students/educations/student-education-access';
+import { prepareEducationChange } from '@/modules/students/educations/student-education-change';
 import { Prisma } from '@prisma/client';
 import { educationChanges } from '@/modules/students/educations/student-education-selection';
 import { Router } from 'express';
@@ -25,16 +32,25 @@ import { maxEducationsPerStudent } from '@/validation/input-limits';
 
 export const studentEducationsRouter = Router();
 const educationInclude = { studyField: { select: { id: true, label: true } } };
-const educationResponse = {
-  include: educationInclude,
-  omit: { creationKey: true },
-} as const;
+function educationResponse() {
+  return {
+    include: {
+      ...educationInclude,
+      verifications: { where: pendingReview(), select: { id: true }, take: 1 },
+    },
+    omit: { creationKey: true },
+  } as const;
+}
 
 function formatEducation(
-  education: Prisma.StudentEducationGetPayload<typeof educationResponse>,
+  education: Prisma.StudentEducationGetPayload<
+    ReturnType<typeof educationResponse>
+  >,
 ) {
+  const { state, verifications, ...fields } = education;
   return {
-    ...education,
+    ...fields,
+    editLock: educationLock({ state, verifications }),
     startDate: education.startDate?.toISOString().slice(0, 10) ?? null,
     endDate: education.endDate?.toISOString().slice(0, 10) ?? null,
   };
@@ -61,8 +77,8 @@ studentEducationsRouter.get(
     const skip = readPageValue(request.query.offset, 'offset', 0, 2147483647);
     await getStudentProfile(prisma, user.id);
     const educations = await prisma.studentEducation.findMany({
-      where: { studentId: user.id },
-      ...educationResponse,
+      where: { studentId: user.id, ...activeEducation },
+      ...educationResponse(),
       orderBy: [
         { startDate: { sort: 'desc', nulls: 'last' } },
         { createdAt: 'asc' },
@@ -91,14 +107,17 @@ studentEducationsRouter.post(
       if (requiresStudentDraft(request)) assertStudentDraft(profile.status);
       if (creationKey) {
         const existing = await tx.studentEducation.findUnique({
-          where: { studentId_creationKey: { studentId: user.id, creationKey } },
-          ...educationResponse,
+          where: {
+            ...activeEducation,
+            studentId_creationKey: { studentId: user.id, creationKey },
+          },
+          ...educationResponse(),
         });
         if (existing) return { education: existing, status: 200 };
       }
 
       const educationCount = await tx.studentEducation.count({
-        where: { studentId: user.id },
+        where: { studentId: user.id, ...activeEducation },
       });
       if (educationCount >= maxEducationsPerStudent) {
         throw new AppError(
@@ -112,7 +131,7 @@ studentEducationsRouter.post(
       await assertStudyField(tx, data.studyFieldId);
       const created = await tx.studentEducation.create({
         data: { ...data, title: data.title!, studentId: user.id, creationKey },
-        ...educationResponse,
+        ...educationResponse(),
       });
       await unpublishStudentProfile(tx, user.id);
 
@@ -120,6 +139,19 @@ studentEducationsRouter.post(
     });
 
     response.status(status).json(formatEducation(education));
+  },
+);
+
+studentEducationsRouter.put(
+  '/student-educations/:educationId/replacement',
+  requireAuth,
+  async (request, response) => {
+    const { id } = requireStudent(response);
+    const currentId = cleanId(request.params.educationId, 'educationId');
+    const proposed = await prisma.$transaction((tx) =>
+      prepareEducationChange(tx, id, currentId, request.body),
+    );
+    response.set('Cache-Control', 'private, no-store').json(proposed);
   },
 );
 
@@ -132,18 +164,8 @@ studentEducationsRouter.patch(
     const input = cleanEducation(request.body ?? {});
     const education = await prisma.$transaction(async (tx) => {
       const profile = await lockStudentProfile(tx, user.id);
-      const existing = await tx.studentEducation.findFirst({
-        where: { id, studentId: user.id },
-      });
-
-      if (!existing) {
-        throw new AppError(
-          404,
-          'STUDENT_EDUCATION_NOT_FOUND',
-          'Student education not found',
-        );
-      }
-
+      if (requiresStudentDraft(request)) assertStudentDraft(profile.status);
+      const existing = await editableEducation(tx, user.id, id);
       const data = await educationChanges(tx, input, existing);
       assertDateOrder(
         data.startDate === undefined ? existing.startDate : data.startDate,
@@ -153,7 +175,7 @@ studentEducationsRouter.patch(
       const updated = await tx.studentEducation.update({
         where: { id },
         data,
-        ...educationResponse,
+        ...educationResponse(),
       });
       await removeIneligibleSpecialties(tx, user.id, profile.domainId);
       await unpublishStudentProfile(tx, user.id);
@@ -174,18 +196,8 @@ studentEducationsRouter.delete(
 
     await prisma.$transaction(async (tx) => {
       const profile = await lockStudentProfile(tx, user.id);
-      const deleted = await tx.studentEducation.deleteMany({
-        where: { id, studentId: user.id },
-      });
-
-      if (!deleted.count) {
-        throw new AppError(
-          404,
-          'STUDENT_EDUCATION_NOT_FOUND',
-          'Student education not found',
-        );
-      }
-
+      await editableEducation(tx, user.id, id);
+      await tx.studentEducation.delete({ where: { id, studentId: user.id } });
       await removeIneligibleSpecialties(tx, user.id, profile.domainId);
       await unpublishStudentProfile(tx, user.id);
     });

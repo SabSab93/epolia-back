@@ -33,6 +33,7 @@ export async function sendVerificationEmails(
         ...renewalDueWhere(today),
         renewalDeadline: { gte: today },
         student: {
+          educations: { none: { state: 'SUBMITTED' } },
           verifications: { none: { status: VerificationStatus.PENDING } },
         },
       }

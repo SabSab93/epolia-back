@@ -17,6 +17,11 @@ import {
 } from '@prisma/client';
 import { raw, Router, type RequestHandler } from 'express';
 import { config } from '@/config/env';
+import {
+  approveEducation,
+  educationImpact,
+} from '@/modules/students/educations/student-education-change';
+import { lockStudentProfile } from '@/modules/students/eligibility';
 import { AppError } from '@/errors/app-error';
 import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
@@ -160,6 +165,8 @@ async function prepareApprovedDates(
   tx: Prisma.TransactionClient,
   original: {
     studentId: string;
+    educationId: string | null;
+    education: { state: string } | null;
     validFrom: Date | null;
     validUntil: Date | null;
   },
@@ -183,15 +190,19 @@ async function prepareApprovedDates(
       'End date must be on or after the start date',
     );
   }
-  const previous = await tx.studentVerification.findFirst({
-    where: {
-      studentId: original.studentId,
-      status: VerificationStatus.APPROVED,
-      validUntil: { not: null },
-    },
-    orderBy: studentVerificationOrder,
-    select: { validUntil: true },
-  });
+  const previous =
+    original.education?.state === 'VERIFIED'
+      ? await tx.studentVerification.findFirst({
+          where: {
+            studentId: original.studentId,
+            educationId: original.educationId,
+            status: VerificationStatus.APPROVED,
+            validUntil: { not: null },
+          },
+          orderBy: studentVerificationOrder,
+          select: { validUntil: true },
+        })
+      : null;
   if (previous?.validUntil && validUntil <= previous.validUntil) {
     throw new AppError(
       409,
@@ -265,6 +276,24 @@ studentVerificationsRouter.get(
     const profile = await prisma.studentProfile.findUnique({
       where: { userId: student.id },
       select: {
+        status: true,
+        _count: { select: { educations: { where: { state: 'ARCHIVED' } } } },
+        educations: {
+          where: { state: { in: ['DECLARED', 'VERIFIED', 'SUBMITTED'] } },
+          select: {
+            id: true,
+            state: true,
+            title: true,
+            school: true,
+            level: true,
+            source: true,
+            studyFieldId: true,
+            catalogCampusId: true,
+            catalogOfferId: true,
+            startDate: true,
+            endDate: true,
+          },
+        },
         verifications: {
           orderBy: studentVerificationOrder,
           select: studentVerificationSelect,
@@ -299,9 +328,60 @@ studentVerificationsRouter.get(
           : verification,
       ),
     );
+    const active = profile.educations.find((row) => row.state === 'VERIFIED');
+    const change = profile.educations.find((row) => row.state === 'SUBMITTED');
+    const completed =
+      !change &&
+      !!active &&
+      profile._count.educations > 0 &&
+      profile.status === 'DRAFT';
+    const subject = change ?? active;
+    const pending = history[0]?.status === 'PENDING';
+    const coverage = certificateCoverage(approved, latest, now);
+    if (change || !active || active.id !== approved?.educationId)
+      coverage.allowsPublicProfile = false;
+
+    const lastApproval = profile.verifications.find(
+      (row) => row.educationId === active?.id && row.status === 'APPROVED',
+    );
+    const renewalOpen =
+      !lastApproval?.reminderOn || lastApproval.reminderOn <= today;
+    const single =
+      !!active &&
+      profile.educations.filter((row) => row.state !== 'SUBMITTED').length ===
+        1;
+    const actions = subject
+      ? {
+          activeId: active?.id,
+          id: subject.id,
+          title: subject.title,
+          school: subject.school,
+          level: subject.level,
+          source: subject.source,
+          studyFieldId: subject.studyFieldId,
+          startDate: subject.startDate ? dateOnly(subject.startDate) : null,
+          endDate: subject.endDate ? dateOnly(subject.endDate) : null,
+          catalogCampusId: subject.catalogCampusId,
+          catalogOfferId: subject.catalogOfferId,
+          changing: !!change,
+          changed: completed,
+          canChange: !pending && single,
+          canRenew: single && !change && !pending && renewalOpen,
+          services:
+            change || completed
+              ? await educationImpact(
+                  prisma,
+                  student.id,
+                  subject.catalogOfferId,
+                  completed,
+                )
+              : [],
+        }
+      : undefined;
     response.set('Cache-Control', 'private, no-store').json({
+      ...(actions && { education: actions }),
       currentStatus: history[0]?.status ?? null,
-      coverage: certificateCoverage(approved, latest, now),
+      coverage,
       history,
     });
   },
@@ -388,6 +468,10 @@ studentVerificationsRouter.get(
       where: {
         ...activeStudentVerification,
         ...renewalDueWhere(today),
+        student: {
+          ...activeStudentVerification.student,
+          educations: { none: { state: 'SUBMITTED' } },
+        },
       },
       orderBy: [{ renewalDeadline: 'asc' }, { id: 'asc' }],
       ...(after ? { cursor: { id: after }, skip: 1 } : {}),
@@ -549,11 +633,20 @@ studentVerificationsRouter.patch(
       }
 
       const where = { id, ...activeStudentVerification };
+      const owner = await tx.studentVerification.findUnique({
+        where,
+        select: { studentId: true },
+      });
+      if (!owner) throw verificationNotFound();
+      await lockStudentProfile(tx, owner.studentId);
       const reviewedAt = new Date();
       const original = await tx.studentVerification.findUnique({
         where,
         select: {
           studentId: true,
+          educationId: true,
+          catalogOfferId: true,
+          education: { select: { state: true } },
           validFrom: true,
           validUntil: true,
           status: true,
@@ -605,7 +698,18 @@ studentVerificationsRouter.patch(
         const { schoolDocumentStorageKey, ...decision } = updated;
         if (dates) {
           const today = parisDate(reviewedAt);
-          const replacedOn = dates.validFrom > today ? dates.validFrom : today;
+          if (original.educationId)
+            await approveEducation(
+              tx,
+              original.studentId,
+              original.educationId,
+              original.catalogOfferId,
+              original.createdAt,
+            );
+          const replacedOn =
+            original.education?.state === 'VERIFIED' && dates.validFrom > today
+              ? dates.validFrom
+              : today;
           await tx.studentVerification.updateMany({
             where: {
               studentId: updated.studentId,

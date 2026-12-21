@@ -1,3 +1,4 @@
+import { confirmedEducation } from '@root/tests/integration/publication-requirements';
 import { randomUUID } from 'node:crypto';
 import { PricingType, UserRole, VerificationStatus } from '@prisma/client';
 import jwt from 'jsonwebtoken';
@@ -240,6 +241,7 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
       data: {
         studentId: student.id,
         status: VerificationStatus.APPROVED,
+        ...(await confirmedEducation(student.id)),
         validFrom: new Date(Date.now() - 30 * dayMs),
         validUntil,
         ...certificateRenewalDates(validUntil),
@@ -461,6 +463,7 @@ describeDatabase('Student profile publication with PostgreSQL', () => {
       data: {
         studentId: student.id,
         status: VerificationStatus.APPROVED,
+        ...(await confirmedEducation(student.id)),
         validFrom: new Date(Date.now() - 30 * dayMs),
         validUntil,
         ...certificateRenewalDates(validUntil),

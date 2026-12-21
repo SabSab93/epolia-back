@@ -98,6 +98,10 @@ Le [cadrage des changements de formation en V1](STUDENT_EDUCATION_CHANGES.md) pr
 
 Le [cadrage des suggestions de catalogue](CATALOG_SUGGESTIONS.md) distingue les signalements privés des modifications du catalogue officiel.
 
+Appliquer la migration `20261221100000_student_education_changes` avant de démarrer la nouvelle version du serveur. Elle conserve les formations existantes. Seul un dossier lié à la même formation, au même étudiant et à la même offre, sans modification des études depuis le dépôt, peut reprendre une validation. Vérifier les dossiers historiques ambigus avant la mise en service.
+
+Le champ privé `editLock` de `GET /api/student-educations/me` distingue une formation modifiable (`null`), en examen (`PENDING`) ou validée (`VERIFIED`). Le bloc `education` de `GET /api/student-verifications/me` indique les actions autorisées. Pour préparer un remplacement, envoyer la nouvelle déclaration datée à `PUT /api/student-educations/{activeId}/replacement` et présenter les prestations renvoyées. Envoyer ensuite le justificatif avec le nouvel identifiant `id`. Après un refus, utiliser `education.activeId` pour préparer une correction et `education.id` pour déposer un nouveau fichier sans changer la formation.
+
 ## Commandes
 
 Le build et la vérification des types utilisent le compilateur natif TypeScript 7. Jest, ESLint et `ts-node` utilisent l’API JavaScript de TypeScript 6. Les scripts du projet sélectionnent le compilateur natif par son chemin pour éviter de dépendre du binaire `tsc` résolu par npm.

@@ -48,22 +48,23 @@ export async function currentCatalogEducations(
   const current = currentEducationWhere(studentIds, at);
   const educations = await tx.studentEducation.findMany({
     where: {
+      state: current.state,
       studentId: current.studentId,
       startDate: current.startDate,
       OR: [{ endDate: current.endDate }, { endDate: null }],
       source: 'CATALOG',
       catalogOfferId: { not: null },
     },
-    select: { studentId: true, catalogOfferId: true },
+    select: { id: true, studentId: true, catalogOfferId: true },
   });
   const ids = educations.flatMap((row) =>
     row.catalogOfferId ? [row.catalogOfferId] : [],
   );
   if (!ids.length) return [];
   const active = await currentCatalogOfferIds(tx, ids);
-  return educations.flatMap(({ studentId, catalogOfferId }) =>
+  return educations.flatMap(({ id, studentId, catalogOfferId }) =>
     catalogOfferId && active.has(catalogOfferId)
-      ? [{ studentId, offerId: catalogOfferId }]
+      ? [{ id, studentId, offerId: catalogOfferId }]
       : [],
   );
 }
@@ -71,13 +72,16 @@ export async function currentCatalogEducations(
 export async function eligibleCatalogServices(
   tx: Prisma.TransactionClient,
   studentId: string,
+  educationId?: string | null,
 ) {
   const educations = await currentCatalogEducations(
     tx,
     [studentId],
     new Date(),
   );
-  const currentIds = educations.map(({ offerId }) => offerId);
+  const currentIds = educations
+    .filter((row) => !educationId || row.id === educationId)
+    .map(({ offerId }) => offerId);
   if (!currentIds.length) return [];
   return tx.nonCesuServiceCandidate.findMany({
     where: { offers: { some: { offerId: { in: currentIds } } } },
@@ -115,7 +119,7 @@ export async function readServiceSelection(
     profile ?? getStudentProfile(tx, studentId),
     eligibleCatalogServices(tx, studentId),
     tx.studentServiceChoice.findMany({
-      where: { studentId },
+      where: { studentId, isPrivate: false },
       select: { service: { select: serviceIdentity } },
       orderBy: { serviceReference: 'asc' },
     }),
@@ -168,7 +172,7 @@ export async function readServicePrices(
   const [allowed, choices] = await Promise.all([
     eligibleCatalogServices(tx, studentId),
     tx.studentServiceChoice.findMany({
-      where: { studentId },
+      where: { studentId, isPrivate: false },
       select: {
         pricingType: true,
         priceCents: true,

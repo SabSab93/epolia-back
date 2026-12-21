@@ -247,6 +247,11 @@ export const swaggerDocument = {
             properties: {
               id: { type: 'string', format: 'uuid' },
               studentId: { type: 'string', format: 'uuid' },
+              editLock: {
+                type: 'string',
+                nullable: true,
+                enum: ['VERIFIED', 'PENDING'],
+              },
               source: { type: 'string', enum: ['LEGACY', 'MANUAL', 'CATALOG'] },
               catalogCampusId: { type: 'string', nullable: true },
               studyField: {

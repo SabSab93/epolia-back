@@ -67,7 +67,7 @@ studentServiceChoicesRouter.put(
         );
       }
       const previous = await tx.studentServiceChoice.findMany({
-        where: { studentId },
+        where: { studentId, isPrivate: false },
         select: { serviceReference: true },
       });
       const saved = new Set(
@@ -85,9 +85,23 @@ studentServiceChoicesRouter.put(
         );
       }
       await tx.studentServiceChoice.deleteMany({
-        where: { studentId, serviceReference: { notIn: references } },
+        where: {
+          studentId,
+          isPrivate: false,
+          serviceReference: { notIn: references },
+        },
+      });
+      // A private choice can only rejoin the selection through an explicit choice.
+      await tx.studentServiceChoice.updateMany({
+        where: {
+          studentId,
+          isPrivate: true,
+          serviceReference: { in: references },
+        },
+        data: { isPrivate: false },
       });
       await tx.studentServiceChoice.createMany({
+        skipDuplicates: true,
         data: references
           .filter((ref) => !saved.has(ref))
           .map((serviceReference) => ({

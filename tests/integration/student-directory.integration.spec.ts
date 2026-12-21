@@ -39,6 +39,7 @@ database('Public directory projection', () => {
     expect((await batch()).results).toEqual([
       {
         userId: id,
+        education: 'Formation de test',
         publicIdentity: {
           firstName: 'Alice',
           lastNameInitial: 'S',
@@ -101,6 +102,7 @@ database('Public directory projection', () => {
       data: {
         studentId: id,
         status: 'PENDING',
+        educationId: enrollment.id,
         createdAt: dates.renewalDeadline,
       },
     });
@@ -108,7 +110,7 @@ database('Public directory projection', () => {
     expect(await cardAfterDeadline(31)).toBeNull();
   });
 
-  it('omits unrelated, changed and free-text enrollments without hiding eligible students', async () => {
+  it('hides profiles when the approved course is unrelated, changed or no longer authorizes prices', async () => {
     const alice = await directoryStudent('Alice');
     const bob = await directoryStudent('Bob');
     const other = await prisma.studentEducation.findFirstOrThrow({
@@ -129,12 +131,10 @@ database('Public directory projection', () => {
     await link(alice.id, other.id, bob.offerId);
     await link(bob.id, other.id, alice.offerId);
     const before = (await batch()).results;
-    expect(before.map((student) => student?.userId)).toEqual([
-      alice.id,
-      bob.id,
-    ]);
-    for (const student of before)
-      expect(student).not.toHaveProperty('education');
+    expect(before).toEqual([null, null]);
+    await expect(
+      getPublicStudentProfile(prisma, alice.id),
+    ).rejects.toMatchObject({ code: 'STUDENT_PROFILE_NOT_FOUND' });
     await link(alice.id, manual.id, null);
     expect((await batch()).results).toEqual(before);
   });

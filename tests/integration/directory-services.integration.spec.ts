@@ -20,6 +20,7 @@ database('Directory services', () => {
   const ids = [randomUUID(), randomUUID(), randomUUID()];
   const [first, second, former] = ids;
   let offerId: string;
+  const certificates = new Map<string, { educationId: string }>();
 
   beforeAll(async () => {
     for (const id of ids) {
@@ -33,6 +34,11 @@ database('Directory services', () => {
       startDate: new Date('2019-01-01'),
       endDate: new Date('2020-01-01'),
     });
+    for (const row of await prisma.studentEducation.findMany({
+      where: { studentId: { in: ids } },
+    })) {
+      certificates.set(row.studentId, { educationId: row.id });
+    }
     await prisma.offerServiceCandidate.create({
       data: { offerId, serviceReference: 110 },
     });
@@ -64,12 +70,17 @@ database('Directory services', () => {
       jest.spyOn(prisma.educationDirectoryOffer, 'findMany'),
       jest.spyOn(prisma.offerServiceCandidate, 'findMany'),
     ];
-    await readDirectoryServices(prisma, [first], new Date());
+    await readDirectoryServices(prisma, [first], new Date(), certificates);
     for (const read of reads) {
       expect(read).toHaveBeenCalledTimes(1);
       read.mockClear();
     }
-    const group = await readDirectoryServices(prisma, ids, new Date());
+    const group = await readDirectoryServices(
+      prisma,
+      ids,
+      new Date(),
+      certificates,
+    );
     for (const read of reads) expect(read).toHaveBeenCalledTimes(1);
     expect(group.get(first)?.choices).toMatchObject([
       { serviceReference: 110, pricingType: 'FIXED', priceCents: 4000 },
@@ -99,7 +110,12 @@ database('Directory services', () => {
 
   it('ignores stale links after an offer disappears from the directory', async () => {
     await prisma.educationDirectoryOffer.delete({ where: { id: offerId } });
-    const services = await readDirectoryServices(prisma, [first], new Date());
+    const services = await readDirectoryServices(
+      prisma,
+      [first],
+      new Date(),
+      certificates,
+    );
     expect(services.get(first)?.allowed.size).toBe(0);
     expect(services.get(first)?.choices).toHaveLength(2);
   });

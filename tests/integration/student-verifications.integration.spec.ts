@@ -16,6 +16,7 @@ import {
 import { prisma } from '@/prisma/client';
 import {
   meetPublicationRequirements,
+  confirmedEducation,
   removePublicationCatalog,
 } from '@root/tests/integration/publication-requirements';
 
@@ -610,6 +611,294 @@ describeDatabase('Student verification decisions', () => {
       .expect(404);
   });
 
+  it('serializes review with education edits and keeps the accepted course locked after history cleanup', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const auth = { Authorization: student.authorization };
+    const path = '/api/student-educations';
+    const education = await request(app)
+      .post(path)
+      .set(auth)
+      .send({ title: 'Original' })
+      .expect(201);
+    const id = education.body.id;
+    const url = path + '/' + id;
+    const change = () =>
+      request(app).patch(url).set(auth).send({ title: 'Corrected' });
+    const remove = () => request(app).delete(url).set(auth);
+    const first = await upload(student.authorization, id).expect(201);
+    await change().expect(409);
+    await remove().expect(409);
+    await review(admin.authorization, first.body.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Wrong course',
+    }).expect(200);
+    await change().expect(200);
+    const second = await upload(student.authorization, id).expect(201);
+    await Promise.all([
+      review(admin.authorization, second.body.id, {
+        status: 'APPROVED',
+      }).expect(200),
+      request(app)
+        .patch(url)
+        .set(auth)
+        .send({ title: 'Stale edit' })
+        .expect(409),
+      remove().expect(409),
+    ]);
+    await prisma.studentVerification.deleteMany({
+      where: { studentId: student.id },
+    });
+    await change().expect(409);
+    await remove().expect(409);
+    const list = await request(app)
+      .get(path + '/me')
+      .set(auth)
+      .expect(200);
+    expect(list.body).toMatchObject([
+      { id, title: 'Corrected', editLock: 'VERIFIED' },
+    ]);
+    await request(app)
+      .patch('/api/student-profiles/me')
+      .set(auth)
+      .send({ travelRadiusKm: 5 })
+      .expect(200);
+  });
+
+  it('keeps the active profile until a replacement is received, then requires explicit republication with compatible prices', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const studentId = student.id;
+    const auth = { Authorization: student.authorization };
+    const original = await meetPublicationRequirements(studentId);
+    const offerId = randomUUID();
+    const publicPath = '/api/users/' + studentId + '/student-profile';
+    const publish = () =>
+      request(app)
+        .post('/api/student-profiles/me/publish')
+        .set(auth)
+        .send({
+          publicIdentity: {
+            firstName: 'Camille',
+            lastNameInitial: 'L',
+            city: 'Grenoble',
+            travelRadiusKm: 10,
+          },
+        });
+    const status = () => request(app).get(ownPath).set(auth);
+    try {
+      await prisma.educationDirectoryOffer.create({
+        data: { id: offerId, campusId: original.offerId, label: 'New program' },
+      });
+      await prisma.offerServiceCandidate.createMany({
+        data: [
+          { offerId, serviceReference: 192 },
+          { offerId, serviceReference: 121 },
+          { offerId: original.offerId, serviceReference: 191 },
+        ],
+      });
+      await prisma.studentServiceChoice.create({
+        data: {
+          studentId,
+          serviceReference: 191,
+          pricingType: 'HOURLY',
+          priceCents: 1500,
+        },
+      });
+      const old = await prisma.studentEducation.findFirstOrThrow({
+        where: { studentId },
+      });
+      const first = await upload(student.authorization, old.id).expect(201);
+      await review(admin.authorization, first.body.id, {
+        status: 'APPROVED',
+      }).expect(200);
+      await publish().expect(200);
+      const prepare = () =>
+        request(app)
+          .put('/api/student-educations/' + old.id + '/replacement')
+          .set(auth)
+          .send({ catalogOfferId: offerId, startDate: defaultDates.validFrom });
+      const draft = await prepare().expect(200);
+      expect(draft.body.services).toMatchObject([
+        { serviceReference: 191, compatible: false, priceCents: 1500 },
+        { serviceReference: 192, compatible: true, priceCents: 1800 },
+      ]);
+      jest.mocked(scanStudentDocument).mockResolvedValueOnce('DETECTED');
+      await upload(student.authorization, draft.body.id).expect(422);
+      await request(app).get(publicPath).expect(200);
+      expect((await status()).body.currentStatus).toBe('APPROVED');
+      const sent = await upload(student.authorization, draft.body.id).expect(
+        201,
+      );
+      await request(app).get(publicPath).expect(404);
+      await publish().expect(409);
+      await prepare().expect(409);
+      await review(admin.authorization, sent.body.id, {
+        status: 'REJECTED',
+        rejectionReason: 'Unreadable',
+      }).expect(200);
+      await publish().expect(409);
+      expect((await status()).body).toMatchObject({
+        coverage: { allowsPublicProfile: false },
+        education: {
+          activeId: old.id,
+          id: sent.body.educationId,
+          catalogCampusId: original.offerId,
+          startDate: defaultDates.validFrom,
+          changing: true,
+          canChange: true,
+          canRenew: false,
+        },
+      });
+      const corrected = await prepare().expect(200);
+      const retry = await upload(
+        student.authorization,
+        corrected.body.id,
+      ).expect(201);
+      await review(admin.authorization, retry.body.id, {
+        status: 'APPROVED',
+      }).expect(200);
+      await request(app).get(publicPath).expect(404);
+      const list = await request(app)
+        .get('/api/student-educations/me')
+        .set(auth);
+      expect(list.body).toMatchObject([
+        { id: corrected.body.id, editLock: 'VERIFIED' },
+      ]);
+      expect(
+        (
+          await prisma.studentEducation.findUniqueOrThrow({
+            where: { id: old.id },
+          })
+        ).state,
+      ).toBe('ARCHIVED');
+      expect((await status()).body.education).toMatchObject({
+        changed: true,
+        changing: false,
+        services: [
+          { serviceReference: 191, compatible: false },
+          { serviceReference: 192, compatible: true, priceCents: 1800 },
+        ],
+      });
+      await publish().expect(200);
+      expect((await status()).body.education.changed).toBe(false);
+      const result = await request(app).get(publicPath).expect(200);
+      expect(result.body.services).toMatchObject([
+        { id: 'hors-cesu-192', priceCents: 1800 },
+      ]);
+      const directory = await request(app)
+        .get('/api/student-profiles')
+        .expect(200);
+      expect(directory.body.items).toMatchObject([
+        {
+          userId: studentId,
+          education: 'New program',
+          services: [{ id: 'hors-cesu-192', priceCents: 1800 }],
+        },
+      ]);
+      await upload(student.authorization, old.id).expect(409);
+    } finally {
+      await prisma.offerServiceCandidate.deleteMany({ where: { offerId } });
+      await removePublicationCatalog(studentId, original);
+    }
+  });
+
+  it('does not let a direct upload or approval pick a course on an ambiguous legacy account', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const studentId = student.id;
+    const first = await prisma.studentEducation.create({
+      data: { studentId, title: 'Current course' },
+    });
+    const second = await prisma.studentEducation.create({
+      data: { studentId, title: 'Old course', state: 'VERIFIED' },
+    });
+    await upload(student.authorization, first.id).expect(409);
+    expect(
+      (
+        await request(app)
+          .get(ownPath)
+          .set('Authorization', student.authorization)
+      ).body.education.canChange,
+    ).toBe(false);
+    await prisma.studentEducation.delete({ where: { id: second.id } });
+    const previous = await createVerification(
+      studentId,
+      VerificationStatus.APPROVED,
+    );
+    await prisma.studentVerification.update({
+      where: { id: previous.id },
+      data: { educationId: first.id },
+    });
+    const pending = await upload(student.authorization, first.id).expect(201);
+    const extra = await prisma.studentEducation.create({
+      data: { studentId, title: 'Imported' },
+    });
+    await review(admin.authorization, pending.body.id, {
+      status: 'APPROVED',
+    }).expect(409);
+    await prisma.studentEducation.delete({ where: { id: extra.id } });
+    // An untrusted historical link is not a renewal, even with the same end date.
+    await review(admin.authorization, pending.body.id, {
+      status: 'APPROVED',
+      validFrom: dateOnly(new Date(today.getTime() + 86_400_000)),
+    }).expect(200);
+    expect(
+      (
+        await prisma.studentVerification.findUniqueOrThrow({
+          where: { id: previous.id },
+        })
+      ).replacedOn,
+    ).toEqual(today);
+  });
+
+  it('cannot use the previous course during a future replacement or silently republish on approval', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const admin = await createAccount(UserRole.ADMIN);
+    const studentId = student.id;
+    const auth = { Authorization: student.authorization };
+    const catalog = await meetPublicationRequirements(studentId);
+    try {
+      const current = await prisma.studentEducation.findFirstOrThrow({
+        where: { studentId },
+      });
+      const first = await upload(student.authorization, current.id).expect(201);
+      await review(admin.authorization, first.body.id, {
+        status: 'APPROVED',
+      }).expect(200);
+      const replace = () =>
+        request(app)
+          .put('/api/student-educations/' + current.id + '/replacement')
+          .set(auth)
+          .send({
+            catalogOfferId: catalog.offerId,
+            startDate: defaultDates.validFrom,
+          });
+      const stale = await replace().expect(200);
+      const next = await replace().expect(200);
+      await upload(student.authorization, stale.body.id).expect(404);
+      const sent = await upload(student.authorization, next.body.id).expect(
+        201,
+      );
+      const tomorrow = dateOnly(new Date(today.getTime() + 86_400_000));
+      await review(admin.authorization, sent.body.id, {
+        status: 'APPROVED',
+        validFrom: tomorrow,
+      }).expect(200);
+      const history = await request(app).get(ownPath).set(auth).expect(200);
+      expect(history.body.coverage).toMatchObject({
+        validityStatus: 'NOT_YET_VALID',
+        allowsPublicProfile: false,
+      });
+      await request(app)
+        .post('/api/student-profiles/me/publish')
+        .set(auth)
+        .expect(409);
+    } finally {
+      await removePublicationCatalog(studentId, catalog);
+    }
+  });
+
   it('stores the file privately, preserves refusal history and accepts a replacement', async () => {
     const student = await createAccount(UserRole.STUDENT);
     const other = await createAccount(UserRole.STUDENT);
@@ -842,20 +1131,24 @@ describeDatabase('Student verification decisions', () => {
     const student = await createAccount(UserRole.STUDENT);
     const admin = await createAccount(UserRole.ADMIN);
     const education = await prisma.studentEducation.create({
-      data: { studentId: student.id, title: 'Formation test' },
+      data: { studentId: student.id, title: 'Test course', state: 'VERIFIED' },
+    });
+    const oldEnd = new Date(today.getTime() - 86_400_000);
+    const previous = await prisma.studentVerification.create({
+      data: {
+        studentId: student.id,
+        educationId: education.id,
+        status: 'APPROVED',
+        createdAt: new Date(today.getTime() - 365 * 86_400_000),
+        validFrom: new Date(today.getTime() - 365 * 86_400_000),
+        validUntil: oldEnd,
+        ...certificateRenewalDates(oldEnd),
+      },
     });
     const pending = await upload(student.authorization, education.id).expect(
       201,
     );
     const reviewPath = pending.body.id as string;
-    const previous = await prisma.studentVerification.create({
-      data: {
-        studentId: student.id,
-        status: 'APPROVED',
-        validFrom: new Date(today.getTime() - 365 * 86_400_000),
-        validUntil: new Date(today.getTime() - 86_400_000),
-      },
-    });
     const correctedStart = dateOnly(new Date(today.getTime() + 2 * 86_400_000));
     const correctedEnd = dateOnly(new Date(today.getTime() + 7 * 86_400_000));
     await prisma.studentVerification.update({
@@ -943,9 +1236,6 @@ describeDatabase('Student verification decisions', () => {
       data: { label: randomUUID() },
     });
     const profilePath = '/api/users/' + student.id + '/student-profile';
-    const education = await prisma.studentEducation.create({
-      data: { studentId: student.id, title: 'Formation test' },
-    });
     const validUntil = new Date(today.getTime() - 37 * 86_400_000);
     const dates = certificateRenewalDates(validUntil);
     let catalog: Awaited<
@@ -957,10 +1247,12 @@ describeDatabase('Student verification decisions', () => {
         data: { status: 'VISIBLE', domainId: domain.id },
       });
       catalog = await meetPublicationRequirements(student.id);
+      const link = await confirmedEducation(student.id);
       await prisma.studentVerification.create({
         data: {
           studentId: student.id,
           status: 'APPROVED',
+          ...link,
           validFrom: new Date(today.getTime() - 180 * 86_400_000),
           validUntil,
           createdAt: new Date(today.getTime() - 180 * 86_400_000),
@@ -973,13 +1265,17 @@ describeDatabase('Student verification decisions', () => {
         VerificationStatus.PENDING,
         dates.renewalDeadline,
       );
+      await prisma.studentVerification.update({
+        where: { id: timely.id },
+        data: link,
+      });
       await request(app).get(profilePath).expect(200);
       await prisma.studentVerification.update({
         where: { id: timely.id },
         data: { status: 'REJECTED' },
       });
       await request(app).get(profilePath).expect(404);
-      await upload(student.authorization, education.id).expect(201);
+      await upload(student.authorization, link.educationId).expect(201);
       expect(
         await prisma.studentProfile.findUnique({
           where: { userId: student.id },

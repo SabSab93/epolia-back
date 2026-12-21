@@ -153,6 +153,14 @@ describe('Student profile routes', () => {
     prismaMock.user.findUnique.mockResolvedValue(userMock);
     prismaMock.studentVerification.findFirst.mockResolvedValue({
       status: VerificationStatus.APPROVED,
+      educationId: 'verified-education',
+      catalogOfferId: 'verified-offer',
+      education: {
+        studentId: userMock.id,
+        catalogOfferId: 'verified-offer',
+        state: 'VERIFIED',
+      },
+      student: { _count: { educations: 0 } },
       validFrom: new Date('2000-01-01'),
       validUntil: new Date('2099-01-01'),
       reminderOn: new Date('2098-12-01'),
@@ -551,6 +559,7 @@ describe('Student profile routes', () => {
                   educations: {
                     some: {
                       studentId: userMock.id,
+                      state: { in: ['DECLARED', 'VERIFIED'] },
                       startDate: { lte: expect.any(Date) },
                       endDate: { gte: expect.any(Date) },
                     },
@@ -683,10 +692,19 @@ describe('Student profile routes', () => {
     prismaMock.studentVerification.findFirst
       .mockResolvedValueOnce({
         status: VerificationStatus.PENDING,
+        educationId: 'verified-education',
         createdAt: new Date(now - 5 * day),
       })
       .mockResolvedValueOnce({
         status: VerificationStatus.APPROVED,
+        educationId: 'verified-education',
+        catalogOfferId: 'verified-offer',
+        education: {
+          studentId: userMock.id,
+          catalogOfferId: 'verified-offer',
+          state: 'VERIFIED',
+        },
+        student: { _count: { educations: 0 } },
         validFrom: new Date(now - 360 * day),
         validUntil: new Date(now - 32 * day),
         reminderOn: new Date(now - 63 * day),
@@ -821,7 +839,11 @@ describe('Student profile routes', () => {
       await publish();
 
       expect(firstCallArg(prismaMock.studentServiceChoice.findMany)).toEqual({
-        where: { studentId: userMock.id, priceCents: { not: null } },
+        where: {
+          studentId: userMock.id,
+          isPrivate: false,
+          priceCents: { not: null },
+        },
         select: { serviceReference: true },
       });
     });

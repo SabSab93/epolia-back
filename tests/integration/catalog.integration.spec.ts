@@ -18,6 +18,7 @@ import { prisma } from '@/prisma/client';
 import {
   chooseOnboardingService,
   fillPublicationTexts,
+  confirmedEducation,
   removeOnboardingCatalogs,
 } from '@root/tests/integration/publication-requirements';
 import { studentEducationsRouter } from '@/modules/students/educations/student-educations.routes';
@@ -739,7 +740,7 @@ databaseTests(
       ).toEqual([]);
     });
 
-    it('replays education creation once per key without merging distinct entries', async () => {
+    it('replays the same creation key and refuses a second active education', async () => {
       const key = randomUUID();
       const authorization = `Bearer ${token}`;
       const addEducation = (idempotencyKey: string) =>
@@ -760,8 +761,8 @@ databaseTests(
       expect(responses[0]!.body).not.toHaveProperty('creationKey');
 
       const another = await addEducation(randomUUID());
-      expect(another.status).toBe(201);
-      expect(another.body.id).not.toBe(id);
+      expect(another.status).toBe(409);
+      expect(another.body.code).toBe('EDUCATION_LIMIT_REACHED');
 
       const list = await request(app)
         .get('/api/student-educations/me')
@@ -769,7 +770,7 @@ databaseTests(
       expect(list.status).toBe(200);
       expect(
         list.body.map((education: { id: string }) => education.id),
-      ).toEqual([id, another.body.id]);
+      ).toEqual([id]);
     });
 
     it.each([
@@ -808,12 +809,13 @@ databaseTests(
       expect((await addSpecialty('Site vitrine')).status).toBe(201);
     });
 
-    async function visibleProfile() {
+    async function visibleProfile(withCatalog = true) {
       const validUntil = relativeDay(30);
       await prisma.studentVerification.create({
         data: {
           studentId,
           status: VerificationStatus.APPROVED,
+          ...(withCatalog && (await confirmedEducation(studentId))),
           validFrom: relativeDay(-30),
           validUntil,
           ...certificateRenewalDates(validUntil),
@@ -928,7 +930,7 @@ databaseTests(
     it('removes offerings after changing current education to future dates', async () => {
       const row = await education('Test Developpement');
       expect((await addSpecialty('Site vitrine')).status).toBe(201);
-      await visibleProfile();
+      await visibleProfile(false);
       const response = await request(app)
         .patch(`/api/student-educations/${row.id}`)
         .set('Authorization', `Bearer ${token}`)
@@ -1078,18 +1080,20 @@ databaseTests(
       });
     });
 
-    it('lists educations by start date and supports optional pagination', async () => {
+    it('preserves legacy education lists by start date with pagination', async () => {
       const authorization = `Bearer ${token}`;
       for (const [title, startDate] of [
         ['Without dates', null],
         ['Oldest', '2022-09-01'],
         ['Latest', '2025-09-01'],
       ]) {
-        const response = await request(app)
-          .post('/api/student-educations')
-          .set('Authorization', authorization)
-          .send({ title, startDate });
-        expect(response.status).toBe(201);
+        await prisma.studentEducation.create({
+          data: {
+            studentId,
+            title: title!,
+            startDate: startDate ? new Date(startDate) : null,
+          },
+        });
       }
 
       const list = (query = '') =>

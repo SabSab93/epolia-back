@@ -8,6 +8,7 @@ export async function readDirectoryServices(
   tx: Prisma.TransactionClient,
   studentIds: string[],
   at: Date,
+  certificates: ReadonlyMap<string, { educationId: string | null }>,
 ) {
   const choices = await pricedServices(tx, studentIds);
   const byStudent = new Map(
@@ -34,7 +35,8 @@ export async function readDirectoryServices(
     group.push(serviceReference);
     references.set(offerId, group);
   }
-  for (const { studentId, offerId } of educations) {
+  for (const { id, studentId, offerId } of educations) {
+    if (certificates.get(studentId)?.educationId !== id) continue;
     const student = byStudent.get(studentId);
     for (const ref of references.get(offerId) ?? []) student?.allowed.add(ref);
   }
@@ -46,7 +48,11 @@ export function pricedServices(
   studentIds: string[],
 ) {
   return tx.studentServiceChoice.findMany({
-    where: { studentId: { in: studentIds }, priceCents: { not: null } },
+    where: {
+      studentId: { in: studentIds },
+      isPrivate: false,
+      priceCents: { not: null },
+    },
     select: {
       studentId: true,
       serviceReference: true,

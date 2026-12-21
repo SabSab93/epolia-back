@@ -397,7 +397,16 @@ enum StudentEducationSource {
   CATALOG
 }
 
+enum EducationState {
+  DECLARED
+  VERIFIED
+  PROPOSED
+  SUBMITTED
+  ARCHIVED
+}
+
 model StudentEducation {
+  state        EducationState @default(DECLARED)
   id           String    @id @default(uuid()) @db.Uuid
   studentId    String    @map("student_id") @db.Uuid
   studyFieldId String?   @map("study_field_id") @db.Uuid
@@ -914,6 +923,7 @@ model ServicePriceGuide {
 }
 
 model StudentServiceChoice {
+  isPrivate        Boolean      @default(false) @map("is_private")
   studentId        String       @map("student_id") @db.Uuid
   serviceReference Int          @map("service_reference")
   pricingType      PricingType? @map("pricing_type")

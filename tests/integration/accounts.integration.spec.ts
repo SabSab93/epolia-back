@@ -21,6 +21,7 @@ import {
 import { prisma } from '@/prisma/client';
 import {
   meetPublicationRequirements,
+  confirmedEducation,
   removeOnboardingCatalogs,
 } from '@root/tests/integration/publication-requirements';
 
@@ -310,6 +311,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
       data: {
         studentId: userId,
         status: VerificationStatus.APPROVED,
+        ...(await confirmedEducation(userId)),
         validFrom: validUntil,
         validUntil,
         ...certificateRenewalDates(validUntil),
