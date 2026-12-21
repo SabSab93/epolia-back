@@ -1,6 +1,80 @@
 import { minPasswordLength } from '@/modules/auth/password';
 
+const resetToken = {
+  type: 'string',
+  writeOnly: true,
+  minLength: 43,
+  maxLength: 43,
+};
+
 export const authPaths = {
+  '/api/auth/password-reset/inspect': {
+    post: {
+      summary: 'Check the link without consuming it',
+      tags: ['Auth'],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['token'],
+              properties: { token: resetToken },
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description: 'Address associated with the link',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email'],
+                properties: { email: { type: 'string', format: 'email' } },
+              },
+            },
+          },
+        },
+        400: { description: 'INVALID_RESET_LINK' },
+      },
+    },
+  },
+  '/api/auth/password-reset/confirm': {
+    post: {
+      summary:
+        'Replace the password and revoke every session without signing in',
+      tags: ['Auth'],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['token', 'newPassword'],
+              properties: {
+                token: resetToken,
+                newPassword: {
+                  type: 'string',
+                  writeOnly: true,
+                  minLength: minPasswordLength,
+                  maxLength: 128,
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        204: { description: 'Password replaced. Log in again.' },
+        400: {
+          description:
+            'INVALID_RESET_LINK, PASSWORD_UNCHANGED or VALIDATION_ERROR',
+        },
+      },
+    },
+  },
   '/api/auth/password-reset/request': {
     post: {
       summary: 'Request a password recovery link',

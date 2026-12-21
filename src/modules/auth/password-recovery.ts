@@ -7,7 +7,7 @@ import { prisma } from '@/prisma/client';
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
-const eligibleAccount = {
+export const eligibleAccount = {
   status: AccountStatus.ACTIVE,
   passwordHash: { not: null },
   roles: {
@@ -37,7 +37,7 @@ export function getRecoveryOrigin() {
   return url.origin;
 }
 
-function digest(token: string) {
+export function recoveryTokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
@@ -128,7 +128,7 @@ export async function sendRecoveryLink(email: string, origin: string) {
       user: { email, sessionVersion, ...eligibleAccount },
     },
     data: {
-      tokenHash: digest(token),
+      tokenHash: recoveryTokenHash(token),
       expiresAt: new Date(sentAt.getTime() + 30 * minute),
       sessionVersion,
       sentAt: { push: sentAt },
