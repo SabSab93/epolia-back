@@ -117,6 +117,54 @@ export const authPaths = {
       },
     },
   },
+  '/api/auth/password': {
+    post: {
+      summary:
+        'Change the password shared by all profiles of a verified account',
+      description:
+        'The new password must differ from the current one. On success, replace the current token with the returned accessToken. All previous tokens become invalid.',
+      tags: ['Auth'],
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['currentPassword', 'newPassword'],
+              properties: {
+                currentPassword: {
+                  type: 'string',
+                  format: 'password',
+                  minLength: 1,
+                  maxLength: 128,
+                },
+                newPassword: {
+                  type: 'string',
+                  format: 'password',
+                  minLength: 15,
+                  maxLength: 128,
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: { description: 'Renewed session with user and accessToken' },
+        400: {
+          description:
+            'VALIDATION_ERROR, CURRENT_PASSWORD_INCORRECT or PASSWORD_UNCHANGED. The session remains valid.',
+        },
+        401: { description: 'Authentication required or session expired' },
+        403: { description: 'Inactive, underage or unverified account' },
+        429: {
+          description:
+            'RATE_LIMITED after 10 incorrect current passwords in the last 15 minutes on this account. Login is unaffected.',
+        },
+      },
+    },
+  },
   '/api/auth/me': {
     get: {
       summary: 'Return the authenticated user',

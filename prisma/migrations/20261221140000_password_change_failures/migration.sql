@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "password_change_failures" TIMESTAMPTZ(3)[] NOT NULL DEFAULT ARRAY[]::TIMESTAMPTZ(3)[];
