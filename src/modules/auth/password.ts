@@ -1,5 +1,6 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
+import { maxLength } from '@/validation/input-limits';
 
 const scrypt = promisify(scryptCallback);
 
@@ -9,6 +10,18 @@ const dummySalt = '0'.repeat(32);
 export const dummyPasswordHash = `${dummySalt}:${'0'.repeat(128)}`;
 
 export const minPasswordLength = 8;
+
+// Count Unicode code points without trimming or changing the password.
+export function hasPasswordLength(
+  value: unknown,
+  minimum = 1,
+): value is string {
+  if (typeof value !== 'string' || value.length > maxLength.password * 2) {
+    return false;
+  }
+  const length = Array.from(value).length;
+  return length >= minimum && length <= maxLength.password;
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString('hex');

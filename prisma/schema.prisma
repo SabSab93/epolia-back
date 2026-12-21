@@ -110,6 +110,7 @@ model User {
   providerUserId      String?       @unique @map("provider_user_id")
   passwordHash        String?       @map("password_hash")
   sessionVersion      Int           @default(0) @map("session_version")
+  passwordChangeFailures DateTime[] @default([]) @map("password_change_failures") @db.Timestamptz(3)
   birthDate           DateTime?     @map("birth_date") @db.Date
   status              AccountStatus @default(ACTIVE)
   emailVerifiedAt     DateTime?     @map("email_verified_at") @db.Timestamptz(6)

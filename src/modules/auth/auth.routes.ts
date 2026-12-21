@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { assertAdult, parseAdultBirthDate } from '@/modules/auth/age';
 import { getAuthUser } from '@/modules/auth/auth-user';
+import { changePassword } from '@/modules/auth/change-password';
 import {
   requireAuth,
   requireAuthAllowUnverified,
@@ -15,6 +16,7 @@ import {
 import { readNewCredentials } from '@/modules/auth/new-credentials';
 import {
   dummyPasswordHash,
+  hasPasswordLength,
   hashPassword,
   verifyPassword,
 } from '@/modules/auth/password';
@@ -162,13 +164,11 @@ authRouter.post('/auth/login', async (request, response) => {
   const { email, password } = body;
   // Lengths first: the e-mail regex must never run on a huge input.
   assertMaxLength(email, 'email', maxLength.email);
-  assertMaxLength(password, 'password', maxLength.password);
 
   if (
     typeof email !== 'string' ||
     !emailRegex.test(email.trim()) ||
-    typeof password !== 'string' ||
-    password.length === 0
+    !hasPasswordLength(password)
   ) {
     throw new AppError(
       400,
@@ -201,6 +201,15 @@ authRouter.post('/auth/login', async (request, response) => {
     assertAdult(user.birthDate);
   }
   response.status(200).json(createSession(user));
+});
+
+authRouter.post('/auth/password', requireAuth, async (request, response) => {
+  const session = await changePassword(
+    getAuthUser(response),
+    request.body?.currentPassword,
+    request.body?.newPassword,
+  );
+  response.set('Cache-Control', 'no-store').status(200).json(session);
 });
 
 authRouter.get(

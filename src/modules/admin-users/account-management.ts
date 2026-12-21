@@ -264,6 +264,7 @@ export async function anonymizeUser(adminId: string, userId: string) {
         emailVerifiedAt: null,
         phone: null,
         passwordHash: null,
+        passwordChangeFailures: [],
         birthDate: null,
         status: AccountStatus.DELETED,
         deletedAt: anonymizedAt,
