@@ -23,6 +23,12 @@ import {
   studentVerificationValiditySelect,
 } from '@/modules/students/verifications/student-verification-validity';
 import { studentVerificationOrder } from '@/modules/students/verifications/student-verifications';
+import {
+  cityCenter,
+  citiesInBounds,
+  directoryScope,
+  type MapBounds,
+} from '@/modules/students/directory/directory-geography';
 
 const batchSize = 40;
 
@@ -64,10 +70,12 @@ export async function readDirectoryBatch(
   after: ReturnType<typeof readDirectoryCursor>,
   now: Date,
   query = '',
+  bounds?: MapBounds,
 ) {
   const matches = await matchingServiceReferences(tx, query);
   const candidates = await tx.studentPublicIdentity.findMany({
     where: {
+      city: bounds ? { in: await citiesInBounds(tx, bounds) } : undefined,
       OR: after
         ? [
             { firstName: { gt: after.firstName } },
@@ -169,6 +177,7 @@ export async function readDirectoryBatch(
           : undefined;
       return {
         userId: studentId,
+        cityCenter: cityCenter(city),
         publicIdentity: { firstName, lastNameInitial, city, travelRadiusKm },
         ...(education && { education }),
         services: publicServices(visibleChoices),
@@ -189,12 +198,14 @@ export async function readDirectoryPage(
   tx: Prisma.TransactionClient,
   after: ReturnType<typeof readDirectoryCursor>,
   query: string,
+  bounds?: MapBounds,
 ): Promise<IStudentPageDto> {
   const { results, hasMore, positions } = await readDirectoryBatch(
     tx,
     after,
     new Date(),
     query,
+    bounds,
   );
   const items: IStudentResultDto[] = [];
   let examined = 0;
@@ -205,7 +216,7 @@ export async function readDirectoryPage(
   }
   const nextCursor =
     hasMore || examined < results.length
-      ? directoryCursor(positions[examined - 1], query)
+      ? directoryCursor(positions[examined - 1], directoryScope(query, bounds))
       : null;
   return { items, nextCursor };
 }

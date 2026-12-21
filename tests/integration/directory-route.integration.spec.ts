@@ -40,6 +40,7 @@ database('GET /api/student-profiles', () => {
         {
           userId: id,
           education: 'Formation de test',
+          cityCenter: { longitude: 4.8351, latitude: 45.758 },
           publicIdentity: {
             firstName: 'Lena',
             lastNameInitial: 'S',

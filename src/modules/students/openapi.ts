@@ -160,6 +160,14 @@ export const studentsPaths = {
         },
         {
           in: 'query',
+          name: 'bbox',
+          required: false,
+          description:
+            'Visible map bounds (west,south,east,north in degrees, inclusive). Filters by public municipality center before pagination. Keep the same bounds for continuation. Omit for the full list including ambiguous cities.',
+          schema: { type: 'string', example: '5.6,45.1,5.9,45.3' },
+        },
+        {
+          in: 'query',
           name: 'cursor',
           required: false,
           schema: { type: 'string', minLength: 1, maxLength: 2048 },

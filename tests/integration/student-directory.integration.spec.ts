@@ -39,6 +39,7 @@ database('Public directory projection', () => {
     expect((await batch()).results).toEqual([
       {
         userId: id,
+        cityCenter: { longitude: 4.8351, latitude: 45.758 },
         education: 'Formation de test',
         publicIdentity: {
           firstName: 'Alice',
@@ -91,6 +92,7 @@ database('Public directory projection', () => {
     const student = await cardAfterDeadline(0);
     expect(student?.education).toBe(enrollment.title);
     expect(Object.keys(student!).sort()).toEqual([
+      'cityCenter',
       'education',
       'publicIdentity',
       'services',

@@ -2,6 +2,10 @@ import {
   pricedServices,
   publicServices,
 } from '@/modules/students/directory/directory-services';
+import {
+  readMapBounds,
+  directoryScope,
+} from '@/modules/students/directory/directory-geography';
 import { readDirectoryCursor } from '@/modules/students/directory/directory-cursor';
 import { readDirectorySearch } from '@/modules/students/directory/directory-search';
 import { readDirectoryPage } from '@/modules/students/directory/student-directory';
@@ -32,9 +36,13 @@ export const studentProfilesRouter = Router();
 studentProfilesRouter.get('/student-profiles', async (request, response) => {
   response.set('Cache-Control', 'no-store');
   const query = readDirectorySearch(request.query.q);
-  const after = readDirectoryCursor(request.query.cursor, query);
+  const bounds = readMapBounds(request.query.bbox);
+  const after = readDirectoryCursor(
+    request.query.cursor,
+    directoryScope(query, bounds),
+  );
   const page = await prisma.$transaction(
-    (tx) => readDirectoryPage(tx, after, query),
+    (tx) => readDirectoryPage(tx, after, query, bounds),
     {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     },

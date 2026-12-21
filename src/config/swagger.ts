@@ -416,11 +416,23 @@ export const swaggerDocument = {
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['userId', 'publicIdentity', 'services'],
+              required: ['userId', 'publicIdentity', 'cityCenter', 'services'],
               properties: {
                 userId: { type: 'string', format: 'uuid' },
                 publicIdentity: {
                   $ref: '#/components/schemas/StudentPublicIdentity',
+                },
+                cityCenter: {
+                  type: 'object',
+                  nullable: true,
+                  additionalProperties: false,
+                  description:
+                    'Official public municipality center, null for unknown or ambiguous names. Never a person’s position.',
+                  required: ['latitude', 'longitude'],
+                  properties: {
+                    latitude: { type: 'number', minimum: -90, maximum: 90 },
+                    longitude: { type: 'number', minimum: -180, maximum: 180 },
+                  },
                 },
                 education: {
                   type: 'string',
