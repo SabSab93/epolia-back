@@ -14,6 +14,7 @@ import {
   verificationCooldown,
 } from '@/modules/auth/email/email-verification';
 import { readNewCredentials } from '@/modules/auth/new-credentials';
+import { passwordRecoveryRouter } from '@/modules/auth/password-recovery.routes';
 import {
   dummyPasswordHash,
   hasPasswordLength,
@@ -35,6 +36,8 @@ const authUserSelect = {
 const termsOfUseConsentType = 'TERMS_OF_USE';
 
 export const authRouter = Router();
+
+authRouter.use('/auth/password-reset', passwordRecoveryRouter);
 
 authRouter.post('/auth/register', async (request, response) => {
   const body = request.body || {};

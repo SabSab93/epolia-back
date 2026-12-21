@@ -29,6 +29,7 @@ jest.mock('@/prisma/client', () => {
     emailVerificationCode: {
       deleteMany: jest.fn(),
     },
+    passwordRecovery: { deleteMany: jest.fn() },
     userRoleAssignment: {
       upsert: jest.fn(),
       deleteMany: jest.fn(),
@@ -112,6 +113,7 @@ type PrismaMock = {
   emailVerificationCode: {
     deleteMany: SingleArgMock;
   };
+  passwordRecovery: { deleteMany: SingleArgMock };
   userRoleAssignment: {
     upsert: SingleArgMock;
     deleteMany: SingleArgMock;
@@ -798,6 +800,9 @@ describe('Users routes', () => {
       where: { userId: userMock.id },
     });
     expect(prismaMock.emailVerificationCode.deleteMany).toHaveBeenCalledWith({
+      where: { userId: userMock.id },
+    });
+    expect(prismaMock.passwordRecovery.deleteMany).toHaveBeenCalledWith({
       where: { userId: userMock.id },
     });
     expect(prismaMock.userProfile.deleteMany).toHaveBeenCalledWith({

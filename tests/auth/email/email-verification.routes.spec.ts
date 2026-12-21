@@ -13,6 +13,7 @@ import { sendEmail } from '@/modules/auth/email/email';
 jest.mock('@/prisma/client', () => ({
   prisma: {
     user: { findUnique: jest.fn(), updateMany: jest.fn() },
+    passwordRecovery: { updateMany: jest.fn() },
     emailVerificationCode: {
       aggregate: jest.fn(),
       findMany: jest.fn(),
@@ -30,6 +31,7 @@ jest.mock('@/modules/auth/email/email', () => ({ sendEmail: jest.fn() }));
 type Mock = jest.Mock;
 const prismaMock = prisma as unknown as {
   user: { findUnique: Mock; updateMany: Mock };
+  passwordRecovery: { updateMany: Mock };
   emailVerificationCode: {
     aggregate: Mock;
     findMany: Mock;

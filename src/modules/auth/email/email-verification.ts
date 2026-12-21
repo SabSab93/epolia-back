@@ -139,6 +139,11 @@ async function createCodeWithinLimits(
           if (!changed.count) {
             throw new AppError(409, 'EMAIL_CHANGED', 'The account has changed');
           }
+          // A link sent to the former address must never reset this account.
+          await tx.passwordRecovery.updateMany({
+            where: { userId: user.id },
+            data: { tokenHash: null, pendingAt: null },
+          });
         } else {
           // A correction may have completed after authentication, even if
           // its delivery failed and no cooldown remains.

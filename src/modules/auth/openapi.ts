@@ -1,6 +1,33 @@
 import { minPasswordLength } from '@/modules/auth/password';
 
 export const authPaths = {
+  '/api/auth/password-reset/request': {
+    post: {
+      summary: 'Request a password recovery link',
+      tags: ['Auth'],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['email'],
+              properties: {
+                email: { type: 'string', format: 'email', maxLength: 254 },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        202: {
+          description: 'Accepted regardless of eligibility or delivery limits',
+        },
+        400: { description: 'Invalid email format' },
+        503: { description: 'Recovery delivery is not configured' },
+      },
+    },
+  },
   '/api/auth/register': {
     post: {
       summary: 'Register a local user',

@@ -72,6 +72,12 @@ Les routes utilisent le préfixe `/api`. L'authentification locale, les profils 
 
 Swagger regroupe les contrats des routes et les exemples d’appels.
 
+### Récupération du mot de passe
+
+Configurer `PASSWORD_RESET_ORIGIN` avec l’origine publique du front, en HTTPS en production. En local, la valeur par défaut est `http://localhost:5173`. Prévoir le routage web de `/nouveau-mot-de-passe` vers l’application. Configurer `RESEND_API_KEY` et `EMAIL_FROM` et désactiver le suivi des clics sur les e-mails de récupération. Ne jamais journaliser le corps des requêtes ni les liens.
+
+`POST /api/auth/password-reset/request` accepte une adresse e-mail et répond 202 avant le traitement de la demande. Ce statut ne confirme ni l’existence du compte ni la livraison. Le lien expire après 30 minutes. Le dernier envoi accepté remplace le précédent. Les limites d’un envoi par minute et de cinq sur 24 h sont distinctes des codes de vérification.
+
 ### Sauvegarde automatique du parcours étudiant
 
 Envoyer `If-Student-Draft: true` uniquement pour les sauvegardes automatiques de ces routes.

@@ -142,9 +142,22 @@ model User {
   notifications            Notification[]
   adminAuditLogs           AdminAuditLog[]
   emailVerificationCodes   EmailVerificationCode[]
+  passwordRecovery         PasswordRecovery?
   reviewedSpecialtySuggestions StudentSpecialtySuggestion[] @relation("SpecialtySuggestionReviewer")
 
   @@map("users")
+}
+
+model PasswordRecovery {
+  userId         String     @id @map("user_id") @db.Uuid
+  tokenHash      String?    @unique @map("token_hash")
+  expiresAt      DateTime?  @map("expires_at") @db.Timestamptz(3)
+  sessionVersion Int?       @map("session_version")
+  pendingAt      DateTime?  @map("pending_at") @db.Timestamptz(3)
+  sentAt         DateTime[] @default([]) @map("sent_at") @db.Timestamptz(3)
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_recoveries")
 }
 
 /// 6-digit e-mail confirmation code, valid 10 minutes. Only a keyed hash (HMAC) of the code is stored.
