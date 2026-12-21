@@ -16,6 +16,7 @@ import { isAdult } from '@/modules/auth/age';
 import { eligibleCatalogServices } from '@/modules/students/service-choices/student-service-choices';
 import {
   certificateCoverage,
+  coversEducation,
   readCertificateContext,
 } from '@/modules/students/verifications/student-verification-validity';
 
@@ -36,20 +37,21 @@ export async function readPublication(
   // Services and prices chosen in the onboarding (catalog "hors Cesu").
   // `student_specialties` belongs to the former catalog and is not read here.
   const pricedChoices = await tx.studentServiceChoice.findMany({
-    where: { studentId, priceCents: { not: null } },
+    where: { studentId, isPrivate: false, priceCents: { not: null } },
     select: { serviceReference: true },
   });
-  const eligible = pricedChoices.length
-    ? await eligibleCatalogServices(tx, studentId)
-    : [];
   const now = new Date();
   const { newest, approved } = await readCertificateContext(tx, studentId, now);
+  const eligible = pricedChoices.length
+    ? await eligibleCatalogServices(tx, studentId, approved?.educationId)
+    : [];
   return assessPublication(
     profile,
     userProfile,
     pricedChoices,
     new Set(eligible.map((service) => service.reference)),
-    certificateCoverage(approved, newest, now).allowsPublicProfile,
+    coversEducation(approved, studentId) &&
+      certificateCoverage(approved, newest, now).allowsPublicProfile,
   );
 }
 

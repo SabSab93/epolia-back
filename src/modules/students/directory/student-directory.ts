@@ -46,6 +46,7 @@ async function latestCertificates(
         ? {
             select: {
               studentId: true,
+              state: true,
               source: true,
               catalogOfferId: true,
               title: true,
@@ -75,10 +76,12 @@ export async function readDirectoryBatch(
         : undefined,
       student: {
         status: 'VISIBLE',
+        educations: { none: { state: 'SUBMITTED' } },
         serviceChoices: matches
           ? {
               some: {
                 serviceReference: { in: matches },
+                isPrivate: false,
                 priceCents: { not: null },
               },
             }
@@ -117,9 +120,9 @@ export async function readDirectoryBatch(
   if (!candidates.length) return { results: [], hasMore, positions: [] };
 
   const ids = candidates.map((row) => row.studentId);
-  const services = await readDirectoryServices(tx, ids, now);
   const newest = await latestCertificates(tx, ids);
   const approved = await latestCertificates(tx, ids, parisDate(now));
+  const services = await readDirectoryServices(tx, ids, now, approved);
 
   const results = candidates.map(
     ({
@@ -133,6 +136,14 @@ export async function readDirectoryBatch(
       const prices = services.get(studentId);
       if (!prices || !isPublicStudentOwner(student.user, now)) return null;
       const certificate = approved.get(studentId);
+      const enrollment = certificate?.education;
+      if (
+        !enrollment ||
+        enrollment.studentId !== studentId ||
+        enrollment.state !== 'VERIFIED' ||
+        enrollment.catalogOfferId !== certificate?.catalogOfferId
+      )
+        return null;
       const coverage = certificateCoverage(
         certificate ?? null,
         newest.get(studentId) ?? null,
@@ -152,14 +163,8 @@ export async function readDirectoryBatch(
             matches.includes(serviceReference),
           )
         : prices.choices;
-      // Only catalog titles are server-controlled. An enrollment can change
-      // after submission, so also check the offer recorded at upload.
-      const enrollment = certificate?.education;
       const education =
-        enrollment?.studentId === studentId &&
-        enrollment.source === 'CATALOG' &&
-        enrollment.catalogOfferId &&
-        enrollment.catalogOfferId === certificate?.catalogOfferId
+        enrollment.source === 'CATALOG' && enrollment.catalogOfferId
           ? enrollment.title.trim()
           : undefined;
       return {
