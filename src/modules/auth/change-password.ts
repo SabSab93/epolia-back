@@ -4,6 +4,7 @@ import type { AuthUser } from '@/modules/auth/auth-user';
 import {
   hashPassword,
   hasPasswordLength,
+  minPasswordLength,
   verifyPassword,
 } from '@/modules/auth/password';
 import { createSession, sessionUserSelect } from '@/modules/auth/session';
@@ -19,7 +20,7 @@ export async function changePassword(
 ) {
   if (
     !hasPasswordLength(currentPassword) ||
-    !hasPasswordLength(newPassword, 15)
+    !hasPasswordLength(newPassword, minPasswordLength)
   ) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid password length');
   }
