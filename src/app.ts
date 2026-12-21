@@ -9,9 +9,11 @@ import { swaggerDocument } from '@/config/swagger';
 import { errorHandler, notFoundHandler } from '@/middlewares/error.middleware';
 import {
   apiRateLimit,
+  mapTileRateLimit,
   loginRateLimit,
   registerRateLimit,
 } from '@/middlewares/rate-limit.middleware';
+import { mapTilesRouter } from '@/modules/students/directory/map-tiles.routes';
 import { authRouter } from '@/modules/auth/auth.routes';
 import { adminPriceGuidesRouter } from '@/modules/catalog/admin-price-guides.routes';
 import { educationDirectoryRouter } from '@/modules/catalog/education-directory.routes';
@@ -61,6 +63,13 @@ app.get('/api/health', (_req, res) => {
 
 // After the health check, which the host calls often from its own IP, and
 // before the body is read: invalid or oversized bodies count too.
+// Loading a map must not consume the allowance for sign-in or directory requests.
+app.use(
+  '/api/map-tiles',
+  mapTileRateLimit,
+  compression({ filter: () => true }),
+  mapTilesRouter,
+);
 app.use('/api', apiRateLimit);
 app.use('/api/auth/login', loginRateLimit);
 app.use('/api/auth/register', registerRateLimit);
