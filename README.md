@@ -144,10 +144,12 @@ Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrô
 
 Le workflow [Check release tag](.github/workflows/release-tag.yml) vérifie chaque nouveau tag en lecture seule, sans déployer. Le commit marqué doit contenir le workflow. Celui-ci utilise le validateur de `main` et les références du seul dépôt Back.
 
-| Exemple | Commit à marquer |
-| --- | --- |
-| `dev-221-rc0` | Un commit d’une branche poussée sur le dépôt. `221` est le numéro de l’issue. |
-| `pp-v2.3.4-rc0` | Un commit de toute branche poussée, y compris `main` ou `release/v2.3.4`. Aucun passage DEV obligatoire. |
-| `v2.3.4` | Le dernier commit de `release/v2.3.4`, identique à celui d’un tag PP de la même version. La fusion dans `main` vient après la livraison. |
+| Tag du Back | Cible | Commit à marquer |
+| --- | --- | --- |
+| `test-222-rc0` | Test d’une fonctionnalité de l’issue #222 | Tout commit présent sur une branche poussée. |
+| `v2.3.4-rc0` | Test de la version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
+| `v2.3.4` | Préparation de la PROD | Même règle de branche, sans passage préalable obligatoire par un candidat. |
 
-Utiliser des minuscules et un nouveau numéro à chaque correction (`rc0`, `rc1`…). Pousser les tags un par un, sans les déplacer ni les supprimer. Ce contrôle vérifie la correspondance Git. La réussite de la recette PP et l’approbation manuelle d’**Execute Apply** en PROD relèvent des workflows de livraison à venir.
+Les deux formats de test ciblent la même API, partagée par les sites DEV et PP. Le Back refuse les anciens préfixes `dev-` et `pp-`. Les tags du Front et de l’Admin restent indépendants.
+
+Pousser les tags en minuscules, un par un. Utiliser un nouveau numéro à chaque correction (`rc0`, `rc1`…) et conserver les anciens tags. L’approbation manuelle d’**Execute Apply** en PROD relève du workflow de livraison à venir.

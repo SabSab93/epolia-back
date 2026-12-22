@@ -4,39 +4,38 @@ import { appendFileSync, readFileSync } from 'node:fs';
 
 const number = '(?:0|[1-9][0-9]*)';
 const version = `v${number}\\.${number}\\.${number}`;
-const dev = new RegExp(`^dev-([1-9][0-9]*)-rc(${number})$`);
-const pp = new RegExp(`^pp-(${version})-rc(${number})$`);
-const prod = new RegExp(`^${version}$`);
+const featureTag = new RegExp(`^test-([1-9][0-9]*)-rc(${number})$`);
+const versionTag = new RegExp(`^(${version})(?:-rc(${number}))?$`);
 
 function identify(tag) {
-  const feature = dev.exec(tag);
-  if (feature) return { target: 'dev', issue: feature[1], rc: feature[2] };
-  const candidate = pp.exec(tag);
-  if (candidate)
-    return { target: 'pp', version: candidate[1], rc: candidate[2] };
-  assert(prod.test(tag), 'Invalid release tag');
-  return { target: 'prod', version: tag };
+  const feature = featureTag.exec(tag);
+  if (feature) return { target: 'test', issue: feature[1], rc: feature[2] };
+  const match = versionTag.exec(tag);
+  assert(match, 'Invalid release tag');
+  const [, version, rc] = match;
+  return rc === undefined
+    ? { target: 'prod', version }
+    : { target: 'test', version, rc };
 }
 
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();
 }
 
-function checkRelease(version, commit) {
-  const branch = `refs/remotes/origin/release/${version}`;
-  const refs = git(
+function checkVersionTip(version, commit) {
+  const allowed = [
+    'refs/remotes/origin/main',
+    `refs/remotes/origin/release/${version}`,
+  ];
+  const tips = git(
     'for-each-ref',
     '--format=%(refname)',
     `--points-at=${commit}`,
-    branch,
-    `refs/tags/pp-${version}-rc*`,
+    ...allowed,
   ).split('\n');
-  assert(refs.includes(branch), 'Expected the release branch tip');
   assert(
-    refs.some(
-      (ref) => pp.exec(ref.slice('refs/tags/'.length))?.[1] === version,
-    ),
-    'Missing PP tag for this version and commit',
+    tips.some((ref) => allowed.includes(ref)),
+    'Expected the tip of main or the matching release branch',
   );
 }
 
@@ -69,8 +68,8 @@ assert(
   'The tag no longer matches the push',
 );
 
-if (release.target === 'prod') {
-  checkRelease(release.version, commit);
+if (release.version) {
+  checkVersionTip(release.version, commit);
 } else {
   assert(
     git(

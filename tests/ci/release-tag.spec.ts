@@ -24,8 +24,12 @@ beforeAll(() => {
   git('update-ref', 'refs/remotes/origin/main', main);
   git('commit', '--allow-empty', '-qm', 'feature');
   feature = git('rev-parse', 'HEAD');
-  git('update-ref', 'refs/remotes/origin/feat/221-test', feature);
-  git('commit', '--allow-empty', '-qm', 'local only');
+  git('commit', '--allow-empty', '-qm', 'next feature commit');
+  git(
+    'update-ref',
+    'refs/remotes/origin/feat/222-test',
+    git('rev-parse', 'HEAD'),
+  );
 });
 
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
@@ -58,69 +62,79 @@ function run(tag: string, commit: string, changes = {}, eventName = 'push') {
 
 const rejected = { status: 1, outputs: '' };
 
-it.each([0, 1])('identifies feature candidate rc%i by its issue', (rc) => {
-  const tag = `dev-221-rc${rc}`;
-  git('tag', tag, feature);
-  expect(run(tag, feature)).toEqual({
-    status: 0,
-    outputs: `target=dev\nissue=221\nrc=${rc}\ncommit=${feature}\n`,
-  });
-});
+it.each([0, 1])(
+  'accepts rc%i on an earlier commit of a pushed feature branch',
+  (rc) => {
+    const tag = `test-222-rc${rc}`;
+    git('tag', tag, feature);
+    expect(run(tag, feature)).toEqual({
+      status: 0,
+      outputs: `target=test\nissue=222\nrc=${rc}\ncommit=${feature}\n`,
+    });
+  },
+);
 
-it('allows an annotated PP tag on main without any prior DEV tag for the commit', () => {
-  const tag = 'pp-v2.3.4-rc0';
+it('allows an annotated candidate on main without a feature tag', () => {
+  const tag = 'v2.3.4-rc0';
   git('tag', '-a', tag, '-m', 'candidate', main);
   expect(run(tag, main, { after: git('rev-parse', tag) })).toEqual({
     status: 0,
-    outputs: `target=pp\nversion=v2.3.4\nrc=0\ncommit=${main}\n`,
+    outputs: `target=test\nversion=v2.3.4\nrc=0\ncommit=${main}\n`,
   });
 });
 
-it('rejects a stable tag on main with a matching PP tag but no release branch', () => {
-  git('tag', 'pp-v1.0.0-rc0', main);
+it('allows a stable tag on main without a release branch or a prior candidate', () => {
   git('tag', 'v1.0.0', main);
-  expect(run('v1.0.0', main)).toEqual(rejected);
-});
-
-it('requires a matching PP tag and the exact release tip, even before merging into main', () => {
-  git('tag', 'v3.0.0', feature);
-  git('update-ref', 'refs/remotes/origin/release/v3.0.0', main);
-  git('tag', 'pp-v3.0.0-rc0', main);
-  git('tag', 'pp-v3.0.1-rc0', feature);
-  git('tag', 'pp-v3.0.0-rcX', feature);
-  expect(run('v3.0.0', feature)).toEqual(rejected);
-  git('update-ref', 'refs/remotes/origin/release/v3.0.0', feature);
-  expect(run('v3.0.0', feature)).toEqual(rejected);
-  git('tag', '-a', 'pp-v3.0.0-rc1', '-m', 'candidate', feature);
-  expect(run('v3.0.0', feature)).toEqual({
+  expect(run('v1.0.0', main)).toEqual({
     status: 0,
-    outputs: `target=prod\nversion=v3.0.0\ncommit=${feature}\n`,
+    outputs: `target=prod\nversion=v1.0.0\ncommit=${main}\n`,
   });
-  git('update-ref', 'refs/remotes/origin/release/v3.0.0', main);
-  expect(run('v3.0.0', feature)).toEqual(rejected);
 });
 
 it.each([
-  'Dev-222-rc0',
-  'dev-223-RC1',
+  ['v3.0.0', 'v3.0.0', 'target=prod\nversion=v3.0.0'],
+  ['v4.0.0-rc2', 'v4.0.0', 'target=test\nversion=v4.0.0\nrc=2'],
+])(
+  'requires the matching release tip for %s outside main',
+  (tag, version, fields) => {
+    const branch = `refs/remotes/origin/release/${version}`;
+    git('tag', tag, feature);
+    git('update-ref', 'refs/remotes/origin/release/v9.0.0', feature);
+    expect(run(tag, feature)).toEqual(rejected);
+    git('update-ref', branch, feature);
+    expect(run(tag, feature)).toEqual({
+      status: 0,
+      outputs: `${fields}\ncommit=${feature}\n`,
+    });
+    git('update-ref', branch, git('rev-parse', 'HEAD'));
+    expect(run(tag, feature)).toEqual(rejected);
+  },
+);
+
+it.each([
+  'Test-229-rc0',
+  'test-223-RC1',
+  'test-221',
+  'test-0-rc0',
+  'test-221-rc01',
+  'test-0221-rc0',
+  'dev-222-rc0',
   'dev-v2.3.4-rc0',
-  'dev-221',
-  'dev-0-rc0',
-  'dev-221-rc01',
-  'pp-v2.3.4',
-  'pp-v2.3.4-rc',
-  'pp-v2x3x4-rc1',
-  'v2.3.4-rc0',
+  'pp-v2.3.4-rc0',
+  'v2.3.4-rc',
+  'v2.3.4-RC1',
+  'v2.3.4-rc01',
+  'v2x3x4-rc1',
   'prod-v2.3.4',
   'v02.3.4',
   'folder/v2.3.4',
 ])('rejects the existing but invalid tag %s', (tag) => {
-  git('tag', tag, feature);
-  expect(run(tag, feature)).toEqual(rejected);
+  git('tag', tag, main);
+  expect(run(tag, main)).toEqual(rejected);
 });
 
 it('rejects branch events, releases, updates, deletions and mismatched commits', () => {
-  const tag = 'dev-221-rc2';
+  const tag = 'test-222-rc2';
   git('tag', tag, feature);
   git('branch', tag, main);
   expect(run(tag, main, { ref: `refs/heads/${tag}` })).toEqual(rejected);
@@ -134,8 +148,8 @@ it('rejects branch events, releases, updates, deletions and mismatched commits',
   expect(run(tag, feature)).toEqual(rejected);
 });
 
-it('rejects commits missing from all branches of the origin repository', () => {
-  const local = git('rev-parse', 'HEAD');
-  git('tag', 'pp-v1.2.3-rc0', local);
-  expect(run('pp-v1.2.3-rc0', local)).toEqual(rejected);
+it('rejects feature commits missing from all branches of the origin repository', () => {
+  const local = git('commit-tree', 'HEAD^{tree}', '-m', 'unpublished');
+  git('tag', 'test-222-rc3', local);
+  expect(run('test-222-rc3', local)).toEqual(rejected);
 });
