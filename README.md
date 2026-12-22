@@ -140,9 +140,9 @@ npm run build
 
 Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrôles habituels](.github/workflows/ci.yml) des dépendances, du code, de la compilation et des intégrations PostgreSQL et ClamAV.
 
-### Contrôle des tags du Back
+### Tags et image Docker du Back
 
-Le workflow [Check release tag](.github/workflows/release-tag.yml) vérifie chaque nouveau tag en lecture seule, sans déployer. Le commit marqué doit contenir le workflow. Celui-ci utilise le validateur de `main` et les références du seul dépôt Back.
+Le [workflow des tags](.github/workflows/release-tag.yml) prépare une image de l’API sans déployer. Le commit marqué doit contenir les deux workflows et les scripts de contrôle et de publication doivent être présents sur `main`.
 
 | Tag du Back | Cible | Commit à marquer |
 | --- | --- | --- |
@@ -153,3 +153,9 @@ Le workflow [Check release tag](.github/workflows/release-tag.yml) vérifie chaq
 Les deux formats de test ciblent la même API, partagée par les sites DEV et PP. Le Back refuse les anciens préfixes `dev-` et `pp-`. Les tags du Front et de l’Admin restent indépendants.
 
 Pousser les tags en minuscules, un par un. Utiliser un nouveau numéro à chaque correction (`rc0`, `rc1`…) et conserver les anciens tags. L’approbation manuelle d’**Execute Apply** en PROD relève du workflow de livraison à venir.
+
+La CI rejoue les contrôles du commit exact, y compris PostgreSQL et ClamAV. Seul le job de publication dispose du droit d’écriture dans GitHub Container Registry (GHCR) via le jeton temporaire GitHub.
+
+Après succès, le job retrouve l’image `sha-<commit>` ou la construit en `linux/amd64` à partir de l’archive Git, sans secret de construction. Il vérifie le dépôt et le commit de l’image, puis associe le nom du tag Git au même manifeste. Une collision ou une erreur de lecture du registre bloque la publication. Relancer le workflow après correction d’un incident de registre.
+
+Le résumé GitHub Actions associe le tag, le commit et la référence immuable `ghcr.io/sabsab93/epolia-back@sha256:…`. Conserver cette référence pour chaque version livrée et vérifier qu’elle reste lisible avec `docker buildx imagetools inspect <référence>` avant tout retour arrière. Le workflow ne supprime aucune version. [GitHub indique que le stockage et le transfert des images sont actuellement gratuits](https://docs.github.com/en/billing/concepts/product-billing/github-packages). Vérifier cette tarification avant toute évolution de la rétention.

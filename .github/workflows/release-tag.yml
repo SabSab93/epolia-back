@@ -1,4 +1,4 @@
-name: Check release tag
+name: Check release tag and prepare API image
 
 on:
   push:
@@ -27,3 +27,45 @@ jobs:
       - name: Identify the release tag and commit
         id: tag
         run: node scripts/resolve-release-tag.mjs
+
+  validate:
+    needs: identify
+    if: needs.identify.outputs.target == 'test' || needs.identify.outputs.target == 'prod'
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.identify.outputs.commit }}
+
+  image:
+    needs: [identify, validate]
+    if: needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: api-image
+      queue: max
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Read the publisher from main and fetch the validated commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Recheck the tag and release branch after the tests and queue
+        run: node scripts/resolve-release-tag.mjs
+
+      - name: Sign in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish or reuse the validated API image
+        id: publish
+        env:
+          COMMIT: ${{ needs.identify.outputs.commit }}
+        run: bash scripts/publish-api-image.sh "ghcr.io/${GITHUB_REPOSITORY,,}"
