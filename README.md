@@ -247,6 +247,8 @@ Pour la recette réelle, il reste à relever la version, le commit et l’identi
 
 ### Répéter un retour arrière ciblé
 
+Pour tester avec deux versions fictives, lancer [Rollback rehearsal](https://github.com/SabSab93/epolia-back/actions/workflows/rollback-rehearsal.yml) sur `main`. Vérifier `v0.2.0` → `v0.1.0` dans le plan, puis confirmer dans **Review deployments → prod-simulation**. La répétition utilise le moteur de rollback sans créer de tag ni enregistrer de livraison.
+
 Pour la simulation PROD, ouvrir **Actions → Rollback** avec ou sans PR. Si vous utilisez le raccourci de la PR de release active, copier d’abord l’identifiant de livraison du commentaire **Rollback**. Dans **Run workflow**, choisir `main` et `prod`, laisser **Confirmation** vide et remplir **Delivery ID** uniquement avec l’identifiant copié depuis la PR. En accès direct, laisser les deux champs vides. Vérifier les deux dernières versions validées, les changements et les clients dans **Execute Plan** avant d’approuver dans **Review deployments**. Un ancien identifiant est refusé. Voir le [guide des incidents](https://github.com/SabSab93/epolia/blob/main/DEPLOIEMENTS.md#préparer-le-rollback).
 
 [Back #228](https://github.com/SabSab93/epolia-back/issues/228) simule une erreur 500 après livraison. Les versions, les droits, les images, le schéma et les sondes sont fictifs. Aucun appel réseau. Depuis la racine du Back, lancer `node scripts/simulate-rollback.mjs start` et copier l’identifiant affiché.

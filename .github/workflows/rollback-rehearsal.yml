@@ -1,0 +1,71 @@
+name: Rollback rehearsal
+run-name: Rehearsal only / v0.2.0 to v0.1.0
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/rollback-rehearsal.yml
+      - .github/workflows/rollback.yml
+      - scripts/release-rollback.mjs
+      - scripts/release-compatibility.mjs
+      - tests/ci/rehearse-rollback.mjs
+      - tests/ci/fixtures/rollback.mjs
+      - tests/ci/fixtures/api-deployments.json
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    name: Execute Plan
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SabSab93/epolia-back
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Compare two fictional releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+        run: node tests/ci/rehearse-rollback.mjs plan
+
+  test:
+    name: Execute Apply (simulated approval)
+    if: github.event_name == 'pull_request'
+    needs: plan
+    runs-on: ubuntu-latest
+    steps: &apply
+      - *checkout
+      - name: Recheck the plan and simulate restoration
+        id: apply
+        env:
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: node tests/ci/rehearse-rollback.mjs apply
+      - name: Verify the restored version and reject replay
+        env:
+          RECEIPT: ${{ steps.apply.outputs.receipt }}
+        run: node tests/ci/rehearse-rollback.mjs verify
+
+  apply:
+    name: Execute Apply (manual approval)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: plan
+    runs-on: ubuntu-latest
+    environment:
+      name: prod-simulation
+      deployment: false
+    steps: *apply
