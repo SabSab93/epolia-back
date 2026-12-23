@@ -173,4 +173,21 @@ En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilit
 
 GitHub met les simulations en file par cible. Chaque exécution démarre avec un dernier numéro de livraison fictif (`lastRun`). Les essais de doublons et de livraisons tardives restent isolés. Avant l’activation réelle, il faudra relire l’état partagé entre exécutions et vérifier que Render ne déploie pas déjà automatiquement.
 
+### Vérifier une livraison indépendante
+
+Les [versions et fonctions de l’API](tests/ci/fixtures/api-deployments.json) sont fictives, y compris celles du futur serveur Admin. Chaque commande simule une interface seule, sans tag, compilation ni accès réseau. Le résultat indique les versions en service et les références de repli.
+
+```sh
+node scripts/simulate-client-release.mjs test DEV 0.2.0
+node scripts/simulate-client-release.mjs test PP 0.2.0
+node scripts/simulate-client-release.mjs test Admin 0.2.0
+node scripts/simulate-client-release.mjs prod Front 0.2.0
+```
+
+Le dernier essai doit échouer. La carte (`directory.map`) existe uniquement sur l’API DEV dans cet exemple. Chaque version d’interface déclare ses besoins dans `requirements`. Une version inconnue ou une fonction manquante bloque la simulation.
+
+Pour une évolution commune, **Execute Plan** vérifie que l’API candidate reste compatible avec chaque interface en service et chaque version mobile installée. Une fois la nouvelle API DEV vérifiée, l’option `--after-api` lit le résultat de **Execute Apply** dans le même répertoire temporaire (`RUNNER_TEMP`). Si l’interface échoue, l’ancienne interface et la nouvelle API restent en service. Le retour arrière est manuel.
+
+Rejouer les scénarios avec `npm test -- --runInBand tests/ci/api-deployment-plan.spec.ts`. Avant une livraison réelle, relever les versions servies et les fonctions disponibles sur la cible dans chaque dépôt.
+
 Pour répéter le circuit sans publication, exécuter `npm test -- --runInBand tests/ci`. Les tests créent leurs tags dans des dépôts temporaires isolés.

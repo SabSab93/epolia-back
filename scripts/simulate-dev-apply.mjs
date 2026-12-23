@@ -7,6 +7,17 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
+export function devCandidate(plan) {
+  return {
+    runNumber: plan.runNumber,
+    tag: plan.tag,
+    commit: plan.commit,
+    image: plan.image,
+    migrations: plan.pending,
+    capabilities: plan.current.simulation.candidateCapabilities,
+  };
+}
+
 // The runner is the only storage used by this rehearsal. No hosting or DB client.
 export function simulateDevApply(plan) {
   const { current, image, commit, tag, pending, runNumber } = plan;
@@ -33,17 +44,13 @@ export function simulateDevApply(plan) {
         runNumber >= current.lastRun,
       'Stale or unknown deployment order',
     );
-    for (const name of ['DEV', 'PP', 'Admin']) {
-      assert(
-        simulation.supportedClients?.[name] === current.clients[name],
-        'Incompatible client: ' + name,
-      );
-    }
-    const candidate = { runNumber, tag, commit, image, migrations: pending };
+    const candidate = devCandidate(plan);
     const repeated = existsSync(file);
     if (repeated) {
+      const prior = JSON.parse(readFileSync(file, 'utf8'));
+      delete prior.verified;
       assert(
-        readFileSync(file, 'utf8') === JSON.stringify(candidate),
+        JSON.stringify(prior) === JSON.stringify(candidate),
         'Another release already used this plan',
       );
     }
@@ -102,6 +109,10 @@ export function simulateDevApply(plan) {
       'GET /api/auth/me failed',
     );
     record('Simulated GET /api/auth/me passed for the fictitious account');
+    // A client rehearsal can only follow a fully verified API switch.
+    if (!alreadyServed) {
+      writeFileSync(file, JSON.stringify({ ...candidate, verified: true }));
+    }
     record('Result: verified. No API or database changes.');
   } catch (error) {
     record('Result: failed during ' + stage + '. No automatic rollback.');

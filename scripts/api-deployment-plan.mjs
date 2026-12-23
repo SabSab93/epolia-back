@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git, identifyTag, resolveRelease } from './resolve-release-tag.mjs';
+import { git, resolveRelease } from './resolve-release-tag.mjs';
+import { checkClients } from './release-compatibility.mjs';
 import { simulateDevApply } from './simulate-dev-apply.mjs';
 
 const env = process.env;
 const digest = /^sha256:[0-9a-f]{64}$/;
-const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function migrations(commit) {
   const tree = git('ls-tree', '-r', commit, '--', 'prisma/migrations');
@@ -48,23 +48,18 @@ function buildPlan() {
     'Image differs from the validated build',
   );
 
-  const current = JSON.parse(
+  const inventory = JSON.parse(
     readFileSync('tests/ci/fixtures/api-deployments.json', 'utf8'),
-  )[target];
+  );
+  const current = inventory[target];
   assert(current?.costInCents === 0, 'Unknown or paid operation');
-  const previous = identifyTag(current.version);
-  assert(
-    !manual || previous.target === 'prod',
-    'Expected a stable PROD version',
+  checkClients(target, current, inventory.requirements, current.capabilities);
+  const dependencies = checkClients(
+    target,
+    current,
+    inventory.requirements,
+    current.simulation?.candidateCapabilities,
   );
-  assert(
-    /^[a-f0-9]{40}$/.test(current.commit) && digest.test(current.digest),
-    'Missing rollback reference',
-  );
-  const clients = manual ? ['Front', 'Admin'] : ['DEV', 'PP', 'Admin'];
-  for (const name of clients) {
-    assert(version.test(current.clients?.[name]), 'Missing client version');
-  }
 
   const applied = migrations(current.commit);
   const requested = migrations(commit);
@@ -79,13 +74,6 @@ function buildPlan() {
   const blocked = pending
     .filter(([name, blob]) => current.reviewedMigrations?.[name] !== blob)
     .map(([name]) => name);
-  const dependencies = clients.map(
-    (name) =>
-      (['DEV', 'PP'].includes(name) ? 'Front ' : '') +
-      name +
-      ' ' +
-      current.clients[name],
-  );
   return {
     target,
     repo,
