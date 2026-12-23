@@ -13,7 +13,7 @@ on:
         type: choice
         options: [test, prod]
       delivery:
-        description: Delivery ID from the active release PR (PROD only)
+        description: Delivery ID — leave blank for direct rollback, enter only when using a PROD release PR
         type: string
       confirmation:
         description: Confirmation for test only — leave empty for Plan, then enter the code to confirm
