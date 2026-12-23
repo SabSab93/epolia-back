@@ -140,16 +140,75 @@ npm run build
 
 Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrôles habituels](.github/workflows/ci.yml) des dépendances, du code, de la compilation et des intégrations PostgreSQL et ClamAV.
 
-### Contrôle des tags du Back
+### Tags et image Docker du Back
 
-Le workflow [Check release tag](.github/workflows/release-tag.yml) vérifie chaque nouveau tag en lecture seule, sans déployer. Le commit marqué doit contenir le workflow. Celui-ci utilise le validateur de `main` et les références du seul dépôt Back.
+Le [workflow des tags](.github/workflows/release-tag.yml) prépare une image de l’API sans déployer. Le commit marqué doit contenir les deux workflows et les scripts de contrôle et de publication doivent être présents sur `main`.
 
 | Tag du Back | Cible | Commit à marquer |
 | --- | --- | --- |
-| `test-222-rc0` | Test d’une fonctionnalité de l’issue #222 | Tout commit présent sur une branche poussée. |
-| `v2.3.4-rc0` | Test de la version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
-| `v2.3.4` | Préparation de la PROD | Même règle de branche, sans passage préalable obligatoire par un candidat. |
+| `test-photo`, `test-224-rc1` | DEV, test de fonctionnalité | Tout commit présent sur une branche poussée. |
+| `v2.3.4-rc0` | DEV, version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
+| `v2.3.4` | PROD simulée | Même règle de branche, sans passage préalable obligatoire par un candidat. |
 
-Les deux formats de test ciblent la même API, partagée par les sites DEV et PP. Le Back refuse les anciens préfixes `dev-` et `pp-`. Les tags du Front et de l’Admin restent indépendants.
+Le Back a deux cibles, DEV et PROD. La cible technique `test` désigne la DEV. Les sites Front DEV et PP appellent cette même API. Prévenir l’équipe sur Teams avant de changer la DEV. La coordination est manuelle.
 
-Pousser les tags en minuscules, un par un. Utiliser un nouveau numéro à chaque correction (`rc0`, `rc1`…) et conserver les anciens tags. L’approbation manuelle d’**Execute Apply** en PROD relève du workflow de livraison à venir.
+Après `test-`, choisir un nom en minuscules commençant par une lettre ou un chiffre. Les chiffres, tirets, points et tirets bas sont acceptés dans un tag Git valide de 128 caractères au plus. Le numéro d’issue et le suffixe `-rcN` sont facultatifs. Seule une version stable `vX.Y.Z` ouvre la confirmation de la PROD.
+
+La CI rejoue les contrôles du commit exact, y compris PostgreSQL et ClamAV. Seul le job de publication dispose du droit d’écriture dans GitHub Container Registry (GHCR) via le jeton temporaire GitHub.
+
+Après succès, le job retrouve l’image `sha-<commit>` ou la construit en `linux/amd64` à partir de l’archive Git, sans secret de construction. Il vérifie le dépôt et le commit de l’image, puis associe le nom du tag Git au même manifeste. Une collision ou une erreur de lecture du registre bloque la publication. Relancer le workflow après correction d’un incident de registre.
+
+Le résumé GitHub Actions associe le tag, le commit et la référence immuable `ghcr.io/sabsab93/epolia-back@sha256:…`. Conserver cette référence pour chaque version livrée et vérifier qu’elle reste lisible avec `docker buildx imagetools inspect <référence>` avant tout retour arrière. Le workflow ne supprime aucune version. [GitHub indique que le stockage et le transfert des images sont actuellement gratuits](https://docs.github.com/en/billing/concepts/product-billing/github-packages). Vérifier cette tarification avant toute évolution de la rétention.
+
+### Simuler la livraison de l’API
+
+Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **API release (simulation)**, la même exécution contrôle le tag, lance **Tests / quality**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
+
+- Un tag de test ou une version candidate lance Apply automatiquement sur la cible DEV.
+- Un tag stable prépare le plan PROD sans ressaisie. Examiner les versions, les clients, les migrations, la sauvegarde requise et la version de repli avant de confirmer. Le contrôle relit l’image, le plan et les droits. Aucune sauvegarde ni migration réelle.
+
+Dans **Actions**, ouvrir l’exécution au nom du tag pour voir les étapes et leur résultat. GitHub affiche un seul **Execute Apply** pour la cible du tag. Si le plan échoue, cette étape est ignorée. Après un incident temporaire, utiliser **Re-run jobs** → **Re-run all jobs** sur cette exécution pour recalculer le plan et refaire la confirmation PROD. Le tag et le commit restent identiques. Pour corriger le code, pousser un nouveau tag.
+
+Pour le tag stable, ouvrir **Review deployments** → **prod-simulation** → **Approve and deploy**. La personne qui a poussé le tag peut confirmer. Garder la liste des approbateurs de cet environnement GitHub à jour lors de chaque arrivée ou départ de collaborateurs en écriture. La confirmation ne déclenche aucun déploiement réel.
+
+Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
+
+En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilité des clients. Elle simule les migrations approuvées avant la bascule vers l’image identifiée par son digest. Une image déjà en place est vérifiée sans seconde bascule. Les réponses simulées couvrent la version servie, `GET /api/health` et `GET /api/auth/me` pour un compte fictif. Le résumé conserve la référence précédente et indique l’étape en échec. Le retour arrière reste manuel.
+
+GitHub met les simulations en file par cible. Chaque exécution démarre avec un dernier numéro de livraison fictif (`lastRun`). Les essais de doublons et de livraisons tardives restent isolés. Avant l’activation réelle, il faudra relire l’état partagé entre exécutions et vérifier que Render ne déploie pas déjà automatiquement.
+
+### Vérifier une livraison indépendante
+
+Les [versions et fonctions de l’API](tests/ci/fixtures/api-deployments.json) sont fictives, y compris celles du futur serveur Admin. Chaque commande simule une interface seule, sans tag, compilation ni accès réseau. Le résultat indique les versions en service et les références de repli.
+
+```sh
+node scripts/simulate-client-release.mjs test DEV 0.2.0
+node scripts/simulate-client-release.mjs test PP 0.2.0
+node scripts/simulate-client-release.mjs test Admin 0.2.0
+node scripts/simulate-client-release.mjs prod Front 0.2.0
+```
+
+Le dernier essai doit échouer. La carte (`directory.map`) existe uniquement sur l’API DEV dans cet exemple. Chaque version d’interface déclare ses besoins dans `requirements`. Une version inconnue ou une fonction manquante bloque la simulation.
+
+Pour une évolution commune, **Execute Plan** vérifie que l’API candidate reste compatible avec chaque interface en service et chaque version mobile installée. Une fois la nouvelle API DEV vérifiée, l’option `--after-api` lit le résultat de **Execute Apply** dans le même répertoire temporaire (`RUNNER_TEMP`). Si l’interface échoue, l’ancienne interface et la nouvelle API restent en service. Le retour arrière est manuel.
+
+Rejouer les scénarios avec `npm test -- --runInBand tests/ci/api-deployment-plan.spec.ts`. Avant une livraison réelle, relever les versions servies et les fonctions disponibles sur la cible dans chaque dépôt.
+
+Pour répéter le circuit sans publication, exécuter `npm test -- --runInBand tests/ci`. Les tests créent leurs tags dans des dépôts temporaires isolés.
+
+### Tester une interface PP pendant une mise à jour DEV
+
+Le Front PP garde la version déployée. Dès que le Back DEV change, les nouvelles requêtes PP utilisent la nouvelle API. Aucun tag Back, redéploiement du site ou blocage de la DEV n’est nécessaire.
+
+Choisir uniquement l’interface à tester. Ces exemples simulent sa version PP `0.2.0` à partir d’un inventaire initial en `0.1.0`, avec des [données fictives](tests/ci/fixtures/pp-checks.json), sans accès réseau ni écriture en base.
+
+```sh
+node scripts/simulate-pp-check.mjs Front 0.2.0
+node scripts/simulate-pp-check.mjs Admin 0.2.0
+```
+
+Le Front simule la lecture de la liste des étudiants. L’Admin passe par un serveur Admin simulé pour lire la file des justificatifs, avec un autre compte fictif. La version attendue du Back provient de [l’inventaire DEV](tests/ci/fixtures/api-deployments.json).
+
+**Test à refaire** concerne uniquement la recette. Si la version attendue manque, si le Back change ou si une vérification échoue, consulter le rapport puis relancer le test sur la version DEV en service. Chaque essai conserve un rapport distinct dans `.cache/pp-checks` ou `RUNNER_TEMP/pp-checks` sur le runner.
+
+Pour la recette réelle, il reste à relever la version, le commit et l’identifiant de l’image auprès de l’hébergeur avant et après le test. La route `/api/health` indique seulement si l’API répond.
