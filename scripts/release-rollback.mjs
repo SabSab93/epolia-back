@@ -278,8 +278,7 @@ export async function rollback(step, env, api, inventory) {
 
   if (step === 'refresh') {
     assert(
-      ['workflow_run', 'pull_request_target'].includes(env.GITHUB_EVENT_NAME) &&
-        prod,
+      env.GITHUB_EVENT_NAME === 'workflow_run' && prod,
       'Unexpected refresh',
     );
     try {
