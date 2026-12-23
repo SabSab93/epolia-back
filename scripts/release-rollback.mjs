@@ -29,7 +29,7 @@ function site(repo, tag) {
   assert.fail('Unexpected release tag');
 }
 
-async function github(path, method = 'GET', body) {
+export async function github(path, method = 'GET', body) {
   const response = await fetch(
     'https://api.github.com/repos/' +
       process.env.GITHUB_REPOSITORY +
