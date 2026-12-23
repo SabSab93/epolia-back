@@ -1,0 +1,29 @@
+name: Check release tag
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  identify:
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.tag.outputs.target }}
+      issue: ${{ steps.tag.outputs.issue }}
+      version: ${{ steps.tag.outputs.version }}
+      rc: ${{ steps.tag.outputs.rc }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - name: Read the validator from main and fetch all refs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Identify the release tag and commit
+        id: tag
+        run: node scripts/resolve-release-tag.mjs

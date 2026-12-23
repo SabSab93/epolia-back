@@ -138,4 +138,18 @@ npm run build
 
 ## CI GitHub Actions
 
-Les pull requests vers `main` et les pushes sur `main` déclenchent deux vérifications. La première installe les dépendances, contrôle les dépendances de production et exécute le typage, le lint, les tests et le build. La seconde applique les migrations sur PostgreSQL et exécute les tests d’intégration.
+Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrôles habituels](.github/workflows/ci.yml) des dépendances, du code, de la compilation et des intégrations PostgreSQL et ClamAV.
+
+### Contrôle des tags du Back
+
+Le workflow [Check release tag](.github/workflows/release-tag.yml) vérifie chaque nouveau tag en lecture seule, sans déployer. Le commit marqué doit contenir le workflow. Celui-ci utilise le validateur de `main` et les références du seul dépôt Back.
+
+| Tag du Back | Cible | Commit à marquer |
+| --- | --- | --- |
+| `test-222-rc0` | Test d’une fonctionnalité de l’issue #222 | Tout commit présent sur une branche poussée. |
+| `v2.3.4-rc0` | Test de la version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
+| `v2.3.4` | Préparation de la PROD | Même règle de branche, sans passage préalable obligatoire par un candidat. |
+
+Les deux formats de test ciblent la même API, partagée par les sites DEV et PP. Le Back refuse les anciens préfixes `dev-` et `pp-`. Les tags du Front et de l’Admin restent indépendants.
+
+Pousser les tags en minuscules, un par un. Utiliser un nouveau numéro à chaque correction (`rc0`, `rc1`…) et conserver les anciens tags. L’approbation manuelle d’**Execute Apply** en PROD relève du workflow de livraison à venir.
