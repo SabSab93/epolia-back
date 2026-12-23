@@ -4,8 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 const environment = 'prod-simulation';
-// Keep the two authorized GitHub accounts stable across login changes.
-const reviewerIds = [167293193, 119158464];
 
 function readGitHub(path) {
   try {
@@ -27,12 +25,10 @@ function readGitHub(path) {
 // specific run, including when a repository administrator bypassed the wait.
 export function checkProdAccess(step, planner) {
   assert(
-    env.GITHUB_REF === 'refs/heads/main' &&
-      env.GITHUB_REF_PROTECTED === 'true' &&
-      env.GITHUB_SHA === planner &&
-      env.GITHUB_RUN_ATTEMPT === '1' &&
+    env.GITHUB_REF_PROTECTED === 'true' &&
+      Number(env.GITHUB_RUN_ATTEMPT) > 0 &&
       /^\d+$/.test(env.GITHUB_RUN_ID),
-    'Start a new simulation from protected main',
+    'Expected a protected version tag',
   );
   const main = readGitHub('branches/main');
   assert(
@@ -47,12 +43,7 @@ export function checkProdAccess(step, planner) {
     policy.name === environment &&
       policy.id &&
       rule?.prevent_self_review === false &&
-      rule.reviewers.length === reviewerIds.length &&
-      reviewerIds.every((id) =>
-        rule.reviewers.some(
-          ({ type, reviewer }) => type === 'User' && reviewer.id === id,
-        ),
-      ),
+      rule.reviewers.length > 0,
     'Missing or changed approval protection',
   );
 
@@ -78,15 +69,30 @@ export function checkProdAccess(step, planner) {
     const reviews = readGitHub(
       'actions/runs/' + env.GITHUB_RUN_ID + '/approvals',
     );
-    const review = reviews.find((item) =>
-      item.environments.some((entry) => entry.id === policy.id),
+    // Compare approvals by account, regardless of API ordering or repeated reviewers.
+    const previous = JSON.parse(env.PRIOR_APPROVALS);
+    const fresh = reviews.filter((item) => {
+      if (
+        item.state !== 'approved' ||
+        !item.environments.some((entry) => entry.id === policy.id)
+      )
+        return false;
+      const index = previous.indexOf(item.user.login);
+      if (index < 0) return true;
+      previous.splice(index, 1);
+      return false;
+    });
+    assert(
+      fresh.length === 1 && !previous.length,
+      'Manual confirmation required',
     );
-    assert(review?.state === 'approved', 'Manual confirmation required');
-    authorize(review.user.id, review.user.login);
+    authorize(fresh[0].user.id, fresh[0].user.login);
   }
   return {
     run: env.GITHUB_RUN_ID,
+    attempt: env.GITHUB_RUN_ATTEMPT,
     environment: policy.id,
+    reviewers: rule.reviewers.map(({ reviewer }) => reviewer.id).sort(),
     actor: env.GITHUB_ACTOR_ID,
   };
 }

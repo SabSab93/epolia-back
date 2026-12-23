@@ -145,17 +145,16 @@ beforeEach(() => {
 });
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
-function run(
-  step: string,
-  tag = 'test-223-rc0',
-  overrides = {},
-  manual = false,
-) {
+function run(step: string, tag = 'test-223-rc0', overrides = {}) {
   const commit = tag === 'test-223-rc1' ? changed : candidate;
   const ref = 'refs/tags/' + tag;
-  const event = manual
-    ? { inputs: { tag } }
-    : { ref, created: true, deleted: false, forced: false, after: commit };
+  const event = {
+    ref,
+    created: true,
+    deleted: false,
+    forced: false,
+    after: commit,
+  };
   const path = join(cwd, 'event.json');
   writeFileSync(path, JSON.stringify(event));
   const result = spawnSync(process.execPath, [script, step], {
@@ -163,13 +162,14 @@ function run(
     encoding: 'utf8',
     env: {
       ...env,
-      GITHUB_EVENT_NAME: manual ? 'workflow_dispatch' : 'push',
+      GITHUB_EVENT_NAME: 'push',
       GITHUB_EVENT_PATH: path,
-      GITHUB_REF: manual ? 'refs/heads/main' : ref,
+      GITHUB_REF: ref,
       GITHUB_SHA: commit,
       GITHUB_REPOSITORY: 'SabSab93/epolia-back',
       GITHUB_SERVER_URL: 'https://github.com',
       GITHUB_OUTPUT: output,
+      PRIOR_APPROVALS: '[]',
       GITHUB_RUN_ID: '400',
       GITHUB_RUN_ATTEMPT: '1',
       GITHUB_ACTOR: 'owner',
@@ -186,7 +186,12 @@ function run(
       TESTED_COMMIT: commit,
       CHECKS: 'success',
       IMAGE_DIGEST: digest,
-      TESTED_IMAGE: manual ? '' : image,
+      TESTED_IMAGE: image,
+      APPROVED_PLAN: readFileSync(output, 'utf8')
+        .trim()
+        .split('\n')
+        .at(-1)
+        ?.slice(5),
       ...overrides,
     },
   });
@@ -221,19 +226,36 @@ it.each(['test-photo', 'test-223-rc0', 'v2.3.4-rc1'])(
   },
 );
 
-it('allows a stable plan only on manual dispatch from main and waits for approval', () => {
-  expect(run('plan', 'v2.3.4')).toBe(1);
-  expect(run('plan', 'test-photo', {}, true)).toBe(1);
-  expect(run('plan', 'v2.3.4-rc1', {}, true)).toBe(1);
+it('plans a stable push automatically but cannot apply it without approval', () => {
   expect(
-    run('plan', 'v2.3.4', { GITHUB_REF: 'refs/heads/feature' }, true),
+    run('plan', 'v2.3.4', { GITHUB_EVENT_NAME: 'workflow_dispatch' }),
   ).toBe(1);
-  expect(run('plan', 'v2.3.4', {}, true)).toBe(0);
-  expect(run('apply', 'v2.3.4', {}, true)).toBe(1);
+  expect(run('plan', 'v2.3.4', { GITHUB_REF: 'refs/heads/main' })).toBe(1);
+  expect(run('plan', 'v2.3.4')).toBe(0);
+  expect(run('apply', 'v2.3.4')).toBe(1);
+});
+
+it('retries the same release with a fresh plan and confirmation', () => {
+  const prior = prodPlan();
+  writeFileSync(output, '');
+  confirm();
+  const retry = { GITHUB_RUN_ATTEMPT: '2', PRIOR_APPROVALS: '["partner"]' };
+  const fresh = prodPlan(retry);
+  expect(fresh).not.toBe(prior);
+  expect(run('apply', 'v2.3.4', retry)).toBe(1);
+  const history = join(cwd, 'approvals.json');
+  const previous = JSON.parse(readFileSync(history, 'utf8'));
+  confirm(ownerId, 'owner');
+  writeFileSync(
+    history,
+    JSON.stringify([...previous, ...JSON.parse(readFileSync(history, 'utf8'))]),
+  );
+  expect(run('apply', 'v2.3.4', { ...retry, APPROVED_PLAN: prior })).toBe(1);
+  expect(run('apply', 'v2.3.4', { ...retry, APPROVED_PLAN: fresh })).toBe(0);
 });
 
 function prodPlan(overrides = {}) {
-  expect(run('plan', 'v2.3.4', overrides, true)).toBe(0);
+  expect(run('plan', 'v2.3.4', overrides)).toBe(0);
   const result = readFileSync(output, 'utf8').trim();
   expect(result).toMatch(/^plan=[a-f0-9]{64}$/);
   return result.slice(5);
@@ -261,7 +283,7 @@ it.each([
   (id, login) => {
     const approved = prodPlan();
     confirm(id, login);
-    expect(run('apply', 'v2.3.4', { APPROVED_PLAN: approved }, true)).toBe(0);
+    expect(run('apply', 'v2.3.4', { APPROVED_PLAN: approved })).toBe(0);
     const report = readFileSync(summary, 'utf8');
     for (const value of [
       'Execute Plan',
@@ -290,16 +312,15 @@ it('plans from main for a distinct release tip and blocks a moved release', () =
   git('update-ref', release, candidate);
   try {
     const workflow = {
-      GITHUB_SHA: current,
       MAIN_SHA: current,
       GITHUB_ACTOR: 'partner',
       GITHUB_ACTOR_ID: String(partnerId),
     };
     const options = { ...workflow, APPROVED_PLAN: prodPlan(workflow) };
     confirm(ownerId, 'owner');
-    expect(run('apply', 'v2.3.4', options, true)).toBe(0);
+    expect(run('apply', 'v2.3.4', options)).toBe(0);
     git('update-ref', release, changed);
-    expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+    expect(run('apply', 'v2.3.4', options)).toBe(1);
   } finally {
     git('checkout', '-q', '--detach', candidate);
     git('update-ref', 'refs/remotes/origin/main', candidate);
@@ -310,29 +331,30 @@ it('plans from main for a distinct release tip and blocks a moved release', () =
 it.each([
   { GITHUB_ACTOR_ID: '3' },
   { GITHUB_REF_PROTECTED: 'false' },
-  { GITHUB_RUN_ATTEMPT: '2' },
+  { GITHUB_RUN_ATTEMPT: '0' },
+  { TESTED_IMAGE: 'mismatch' },
   { MAIN_SHA: 'stale' },
   { TAG_DIGEST: '' },
   { TAG_DIGEST: 'sha256:' + 'f'.repeat(64) },
   { REVISION: 'private-marker' },
-])('refuses unsafe manual inputs %p', (overrides) => {
-  expect(run('plan', 'v2.3.4', overrides, true)).toBe(1);
+])('refuses unsafe production inputs %p', (overrides) => {
+  expect(run('plan', 'v2.3.4', overrides)).toBe(1);
   expect(readFileSync(output, 'utf8')).toBe('');
 });
 
 it('rejects missing, rejected, unrelated or revoked approvals', () => {
   const options = { APPROVED_PLAN: prodPlan() };
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
   confirm(partnerId, 'partner', 'rejected');
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
   confirm(partnerId, 'partner', 'approved', 99);
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
   confirm(3, 'other');
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
   confirm();
-  expect(
-    run('apply', 'v2.3.4', { ...options, PARTNER_ACCESS: 'read' }, true),
-  ).toBe(1);
+  expect(run('apply', 'v2.3.4', { ...options, PARTNER_ACCESS: 'read' })).toBe(
+    1,
+  );
   const policyFile = join(cwd, 'policy.json');
   const policy = JSON.parse(readFileSync(policyFile, 'utf8'));
   policy.protection_rules[0].reviewers.push({
@@ -340,29 +362,28 @@ it('rejects missing, rejected, unrelated or revoked approvals', () => {
     reviewer: { id: 3, login: 'other' },
   });
   writeFileSync(policyFile, JSON.stringify(policy));
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
   writeFileSync(policyFile, '{"protection_rules":[]}');
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
 });
 
 it('rejects a changed plan, backup or verified image after approval', () => {
   const options = { APPROVED_PLAN: prodPlan() };
   confirm();
-  expect(run('apply', 'v2.3.4', { APPROVED_PLAN: 'wrong' }, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', { APPROVED_PLAN: 'wrong' })).toBe(1);
   const other = 'sha256:' + 'e'.repeat(64);
   expect(
-    run(
-      'apply',
-      'v2.3.4',
-      { ...options, REGISTRY_DIGEST: other, TAG_DIGEST: other },
-      true,
-    ),
+    run('apply', 'v2.3.4', {
+      ...options,
+      REGISTRY_DIGEST: other,
+      TAG_DIGEST: other,
+    }),
   ).toBe(1);
   const inventory = JSON.parse(readFileSync(join(cwd, fixture), 'utf8'));
   inventory.prod.simulation.backup = 'unavailable';
   writeFileSync(join(cwd, fixture), JSON.stringify(inventory));
-  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
-  expect(run('plan', 'v2.3.4', {}, true)).toBe(1);
+  expect(run('apply', 'v2.3.4', options)).toBe(1);
+  expect(run('plan', 'v2.3.4')).toBe(1);
   expect(readFileSync(summary, 'utf8')).not.toContain('Simulation complete');
 });
 
@@ -419,7 +440,7 @@ it('requires the same saved plan, release, clients, migrations and image', () =>
       TESTED_IMAGE: image.replace(digest, other),
     }),
   ).toBe(1);
-  writeFileSync(plan, '{}');
+  writeFileSync(output, 'plan=changed');
   expect(run('apply')).toBe(1);
 });
 
