@@ -1,8 +1,18 @@
-name: Check release tag and prepare API image
+name: Publish tagged API images and simulate deployment
 
 on:
   push:
     tags: ['**']
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: true
+        description: From main, enter the stable tag for a PROD plan only (v2.3.4)
+      digest:
+        type: string
+        required: true
+        description: Copy only sha256:… from the image summary, without the registry path
 
 permissions:
   contents: read
@@ -37,7 +47,7 @@ jobs:
 
   image:
     needs: [identify, validate]
-    if: needs.validate.result == 'success'
+    if: github.event_name == 'push' && needs.validate.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,3 +79,37 @@ jobs:
         env:
           COMMIT: ${{ needs.identify.outputs.commit }}
         run: bash scripts/publish-api-image.sh "ghcr.io/${GITHUB_REPOSITORY,,}"
+
+  simulate:
+    needs: [identify, validate, image]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' &&
+      ((github.event_name == 'push' && needs.identify.outputs.target == 'test' && needs.image.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.identify.outputs.target == 'prod' && needs.image.result == 'skipped'))
+    runs-on: ubuntu-latest
+    env:
+      TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
+      CHECKS: ${{ needs.validate.result }}
+      TESTED_IMAGE: ${{ needs.image.outputs.image }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.digest || inputs.digest }}
+    steps:
+      - name: Read the simulation and its fixtures from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Execute Plan
+        run: node scripts/api-deployment-plan.mjs plan
+      - name: Refresh references before comparing the test plan
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+          path: refreshed
+      - name: Execute Apply (simulation only)
+        if: github.event_name == 'push'
+        working-directory: refreshed
+        run: node scripts/api-deployment-plan.mjs apply

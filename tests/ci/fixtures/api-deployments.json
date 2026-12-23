@@ -1,0 +1,18 @@
+{
+  "test": {
+    "version": "v0.0.1-rc0",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "clients": { "DEV": "0.1.0", "PP": "0.1.0", "Admin": "0.1.0" },
+    "costInCents": 0,
+    "reviewedMigrations": {}
+  },
+  "prod": {
+    "version": "v0.0.1",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "clients": { "Front": "0.1.0", "Admin": "0.1.0" },
+    "costInCents": 0,
+    "reviewedMigrations": {}
+  }
+}

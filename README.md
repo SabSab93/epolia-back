@@ -159,3 +159,14 @@ La CI rejoue les contrôles du commit exact, y compris PostgreSQL et ClamAV. Seu
 Après succès, le job retrouve l’image `sha-<commit>` ou la construit en `linux/amd64` à partir de l’archive Git, sans secret de construction. Il vérifie le dépôt et le commit de l’image, puis associe le nom du tag Git au même manifeste. Une collision ou une erreur de lecture du registre bloque la publication. Relancer le workflow après correction d’un incident de registre.
 
 Le résumé GitHub Actions associe le tag, le commit et la référence immuable `ghcr.io/sabsab93/epolia-back@sha256:…`. Conserver cette référence pour chaque version livrée et vérifier qu’elle reste lisible avec `docker buildx imagetools inspect <référence>` avant tout retour arrière. Le workflow ne supprime aucune version. [GitHub indique que le stockage et le transfert des images sont actuellement gratuits](https://docs.github.com/en/billing/concepts/product-billing/github-packages). Vérifier cette tarification avant toute évolution de la rétention.
+
+### Simuler le plan de livraison de l’API
+
+Dans **Actions → Publish tagged API images and simulate deployment**, ouvrir le résumé de l’exécution.
+
+- Avec un tag de test ou une version candidate, la CI vérifie le commit puis publie ou réutilise réellement son image GHCR. **Execute Plan** simule l’impact sur l’API et la base communes à DEV et PP. **Execute Apply** relit les références et compare le plan complet. Tout écart impose de refaire le plan.
+- Un tag stable prépare uniquement l’image. Pour simuler le plan PROD, choisir **Run workflow** depuis `main`, saisir le tag stable et copier uniquement `sha256:…` depuis le résumé de l’image. Cette simulation vérifie le format du digest. Le contrôle dans le registre et la confirmation de la livraison PROD relèvent de [Back #227](https://github.com/SabSab93/epolia-back/issues/227).
+
+Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
+
+Pour répéter le circuit sans publication, exécuter `npm test -- --runInBand tests/ci`. Les tests créent leurs tags dans des dépôts temporaires isolés.

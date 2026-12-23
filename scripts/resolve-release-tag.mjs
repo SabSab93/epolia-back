@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const number = '(?:0|[1-9][0-9]*)';
 const version = `v${number}\\.${number}\\.${number}`;
@@ -18,8 +19,11 @@ function identify(tag) {
     : { target: 'test', version, rc };
 }
 
-function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8' }).trim();
+export function git(...args) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
 }
 
 function checkVersionTip(version, commit) {
@@ -39,51 +43,61 @@ function checkVersionTip(version, commit) {
   );
 }
 
-const {
-  GITHUB_EVENT_NAME,
-  GITHUB_EVENT_PATH,
-  GITHUB_REF,
-  GITHUB_SHA,
-  GITHUB_OUTPUT,
-} = process.env;
-const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
-assert(
-  GITHUB_EVENT_NAME === 'push' &&
-    GITHUB_REF.startsWith('refs/tags/') &&
-    event.ref === GITHUB_REF &&
-    event.created === true &&
-    event.deleted === false &&
-    event.forced === false,
-  'Expected a newly created tag',
-);
+export function resolveRelease() {
+  const { GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REF, GITHUB_SHA } =
+    process.env;
+  const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
+  const manual = GITHUB_EVENT_NAME === 'workflow_dispatch';
+  if (manual) {
+    assert(GITHUB_REF === 'refs/heads/main', 'Start the simulation from main');
+  } else {
+    assert(
+      GITHUB_EVENT_NAME === 'push' &&
+        GITHUB_REF.startsWith('refs/tags/') &&
+        event.ref === GITHUB_REF &&
+        event.created === true &&
+        event.deleted === false &&
+        event.forced === false,
+      'Expected a newly created tag',
+    );
+  }
+  const tag = manual ? event.inputs.tag : GITHUB_REF.slice('refs/tags/'.length);
+  assert(typeof tag === 'string' && !/\s/.test(tag), 'Invalid release tag');
+  const release = identify(tag);
+  assert(!manual || release.target === 'prod', 'A stable tag is required');
+  // An annotated tag has its own object ID. Always report the underlying commit.
+  const object = git('show-ref', '--hash', '--verify', `refs/tags/${tag}`);
+  const commit = git('rev-parse', '--verify', `${object}^{commit}`);
+  if (!manual) {
+    assert(
+      [object, commit].includes(event.after) &&
+        [object, commit].includes(GITHUB_SHA),
+      'The tag no longer matches the push',
+    );
+  }
 
-const tag = GITHUB_REF.slice('refs/tags/'.length);
-const release = identify(tag);
-// An annotated tag has its own object ID. Always report the underlying commit.
-const object = git('show-ref', '--hash', '--verify', GITHUB_REF);
-const commit = git('rev-parse', '--verify', `${object}^{commit}`);
-assert(
-  [object, commit].includes(event.after) &&
-    [object, commit].includes(GITHUB_SHA),
-  'The tag no longer matches the push',
-);
+  if (release.version) {
+    checkVersionTip(release.version, commit);
+  } else {
+    assert(
+      git(
+        'for-each-ref',
+        '--count=1',
+        `--contains=${commit}`,
+        'refs/remotes/origin',
+      ),
+      'The commit must belong to a branch in this repository',
+    );
+  }
 
-if (release.version) {
-  checkVersionTip(release.version, commit);
-} else {
-  assert(
-    git(
-      'for-each-ref',
-      '--count=1',
-      `--contains=${commit}`,
-      'refs/remotes/origin',
-    ),
-    'The commit must belong to a branch in this repository',
-  );
+  return { tag, ...release, commit };
 }
 
-const outputs = Object.entries({ ...release, commit })
-  .map(([key, value]) => `${key}=${value}\n`)
-  .join('');
-appendFileSync(GITHUB_OUTPUT, outputs);
-console.log(`${tag} → ${release.target} (${commit})`);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { tag, ...release } = resolveRelease();
+  const outputs = Object.entries(release)
+    .map(([key, value]) => `${key}=${value}\n`)
+    .join('');
+  appendFileSync(process.env.GITHUB_OUTPUT, outputs);
+  console.log(`${tag} → ${release.target} (${release.commit})`);
+}
