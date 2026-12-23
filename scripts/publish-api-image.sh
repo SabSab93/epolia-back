@@ -6,20 +6,7 @@ source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
 commit_ref="${repository}:sha-${COMMIT}"
 candidate="${repository}:${GITHUB_REF_NAME}"
 
-fail() {
-  echo "$1" >&2
-  exit 1
-}
-
-# Authentication, connectivity and malformed responses must never trigger a build.
-digest_of() {
-  local manifest
-  if manifest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$1" 2>&1); then
-    jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$manifest"
-  elif [[ "$manifest" != "ERROR: $1: not found" ]]; then
-    fail "$manifest"
-  fi
-}
+source "$(dirname "$0")/inspect-api-image.sh"
 
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected a full commit SHA'
 node "$(dirname "$0")/resolve-release-tag.mjs" --check-name "$GITHUB_REF_NAME" || fail 'Invalid API tag'
@@ -42,12 +29,7 @@ if [[ -z "$digest" ]]; then
 fi
 
 image="${repository}@${digest}"
-docker buildx imagetools inspect --format '{{json .Image}}' "$image" |
-  jq -e --arg commit "$COMMIT" --arg source "$source_url" '
-    .os == "linux" and .architecture == "amd64" and
-    .config.Labels["org.opencontainers.image.revision"] == $commit and
-    .config.Labels["org.opencontainers.image.source"] == $source
-  ' >/dev/null || fail 'Unexpected image platform, source or commit'
+verify_image "$image"
 
 if [[ -z "$existing" ]]; then
   # Copy the manifest as-is. Wrapping it in an index would change the digest.

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, resolveRelease } from './resolve-release-tag.mjs';
 import { checkClients } from './release-compatibility.mjs';
 import { simulateDevApply } from './simulate-dev-apply.mjs';
+import { checkProdAccess, inspectProdImage } from './prod-simulation.mjs';
 
 const env = process.env;
 const digest = /^sha256:[0-9a-f]{64}$/;
@@ -26,7 +28,7 @@ function migrations(commit) {
   return files;
 }
 
-function buildPlan() {
+function buildPlan(step) {
   const { tag, target, commit } = resolveRelease();
   const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   assert(
@@ -38,11 +40,14 @@ function buildPlan() {
     'Unverified commit',
   );
   const repo = env.GITHUB_REPOSITORY.toLowerCase();
-  assert(
-    repo === 'sabsab93/epolia-back' && digest.test(env.IMAGE_DIGEST),
-    'Invalid API image',
-  );
-  const image = 'ghcr.io/' + repo + '@' + env.IMAGE_DIGEST;
+  assert(repo === 'sabsab93/epolia-back', 'Invalid API repository');
+  const planner = git('rev-parse', 'HEAD');
+  const authorization = manual ? checkProdAccess(step, planner) : undefined;
+  const imageDigest = manual
+    ? inspectProdImage(repo, tag, commit)
+    : env.IMAGE_DIGEST;
+  assert(digest.test(imageDigest), 'Invalid API image');
+  const image = 'ghcr.io/' + repo + '@' + imageDigest;
   assert(
     manual || env.TESTED_IMAGE === image,
     'Image differs from the validated build',
@@ -84,14 +89,15 @@ function buildPlan() {
     dependencies,
     pending,
     blocked,
-    planner: git('rev-parse', 'HEAD'),
+    planner,
+    authorization,
     runNumber: Number(env.GITHUB_RUN_NUMBER),
   };
 }
 
 function simulate(step) {
   assert(step === 'plan' || step === 'apply', 'Unknown step');
-  const plan = buildPlan();
+  const plan = buildPlan(step);
   const {
     target,
     tag,
@@ -104,6 +110,36 @@ function simulate(step) {
   } = plan;
   const file = join(env.RUNNER_TEMP, 'api-deployment-plan.json');
   const snapshot = JSON.stringify(plan);
+  // The protected job runs on a different runner. Only pass the plan fingerprint.
+  const fingerprint = createHash('sha256').update(snapshot).digest('hex');
+  if (step === 'apply' && target === 'prod') {
+    assert(
+      blocked.length === 0 && env.APPROVED_PLAN === fingerprint,
+      'Plan changed. Start a new simulation.',
+    );
+    assert(
+      current.simulation.backup === 'ready',
+      'Simulated backup unavailable',
+    );
+    appendFileSync(
+      env.GITHUB_STEP_SUMMARY,
+      [
+        '### Execute Apply — PROD (simulation only)',
+        'Manual approval and unchanged plan verified for ' +
+          tag +
+          ' at ' +
+          commit,
+        '- Verified image: ' + image,
+        '- Simulated backup ready. Rollback: ' +
+          current.version +
+          ' / ' +
+          current.digest,
+        '- Simulation complete. No backup, migration or deployment performed.',
+        '',
+      ].join('\n'),
+    );
+    return;
+  }
   if (step === 'apply') {
     assert(
       target === 'test' && blocked.length === 0,
@@ -121,12 +157,12 @@ function simulate(step) {
     'Current API, clients, cost and rollback are simulated. No deployment or database write.',
     target === 'test'
       ? 'The tag workflow has published or reused a real image in GHCR.'
-      : 'The supplied digest is for rehearsal only. No registry check or publication.',
+      : 'Read-only image check. A database backup is required before deployment (simulated only).',
     '- Repository: ' + plan.repo,
     '- Target: ' +
       (target === 'test'
         ? 'DEV API (used by the DEV and PP sites)'
-        : 'prod (manual rehearsal, declared image only)'),
+        : 'PROD simulation. Review this plan before approving Execute Apply.'),
     '- Current API: ' + current.version + ' at ' + current.commit,
     '- Requested API: ' + tag + ' at ' + commit,
     '- Image: ' + image,
@@ -148,6 +184,14 @@ function simulate(step) {
   ];
   appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   assert(blocked.length === 0, 'Review pending SQL before continuing.');
+  if (target === 'prod') {
+    assert(
+      current.simulation.backup === 'ready',
+      'Simulated backup unavailable',
+    );
+    appendFileSync(env.GITHUB_OUTPUT, 'plan=' + fingerprint + '\n');
+    return;
+  }
   writeFileSync(file, snapshot, { flag: 'wx', mode: 0o600 });
 }
 
