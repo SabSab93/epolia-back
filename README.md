@@ -244,3 +244,22 @@ Le Front simule la lecture de la liste des étudiants. L’Admin passe par un se
 **Test à refaire** concerne uniquement la recette. Si la version attendue manque, si le Back change ou si une vérification échoue, consulter le rapport puis relancer le test sur la version DEV en service. Chaque essai conserve un rapport distinct dans `.cache/pp-checks` ou `RUNNER_TEMP/pp-checks` sur le runner.
 
 Pour la recette réelle, il reste à relever la version, le commit et l’identifiant de l’image auprès de l’hébergeur avant et après le test. La route `/api/health` indique seulement si l’API répond.
+
+### Répéter un retour arrière ciblé
+
+[Back #228](https://github.com/SabSab93/epolia-back/issues/228) simule une erreur 500 après livraison. Les versions, les droits, les images, le schéma et les sondes sont fictifs. Aucun appel réseau. Depuis la racine du Back, lancer `node scripts/simulate-rollback.mjs start` et copier l’identifiant affiché.
+
+```sh
+session=remplacer-par-identifiant
+node scripts/simulate-rollback.mjs plan "$session" api-test
+node scripts/simulate-rollback.mjs plan "$session" front-dev
+```
+
+Le premier plan refuse le retour de l’API car le Front DEV utilise encore les filtres. Dans **Execute Plan**, lire le dépôt, la cible, les versions, les empreintes des artefacts, les clients et les fonctions perdues. Pour confirmer **Execute Apply**, exécuter la commande affichée sous le second plan. Refaire le plan de `api-test`, puis confirmer séparément. Tout changement impose de relire un nouveau plan. Les preuves datées par le système de fichiers et l’état simulé restent dans `.cache/rollback/<session>/` ou sous `RUNNER_TEMP`.
+
+- Pour une interface seule, choisir `front-dev`, `front-pp`, `admin-dev` ou `admin-pp`. Aucune API PP séparée. Le futur serveur Admin partagé concernera aussi DEV et PP.
+- Après une bascule, vérifier la santé, la liste, le compte et les deux interfaces en DEV et PP. Si l’API change pendant la recette, invalider celle-ci et relancer `node scripts/simulate-rollback.mjs check "$session" api-test` après stabilisation, sans refaire Apply. Un échec après bascule laisse la version à vérifier. Aucun second retour automatique.
+- En simulation PROD, procéder dans l’ordre `front-prod`, `admin-prod`, `api-prod`. Une version mobile incompatible exige un build correctif et le maintien de la compatibilité des versions installées.
+- En cas de divergence Prisma, arrêter. Ne jamais annuler de migration ni restaurer sur la base en service. Pour tester une restauration séparément avec PostgreSQL 14 local, exécuter `bash tests/integration/rehearse-restore.sh`. Le script crée un serveur temporaire sans réseau, charge les migrations SQL et les données de test, refuse une archive vide, restaure dans une base neuve et vérifie que la source conserve une modification plus récente. Il ne valide ni une sauvegarde Supabase ni les droits de l’hébergeur.
+
+Rejouer les refus, incidents et confirmations avec `npm test -- --runInBand tests/ci/rollback.spec.ts`.

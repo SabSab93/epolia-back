@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { checkClient } from './release-compatibility.mjs';
+import { checkClient, checkRead } from './release-compatibility.mjs';
 import { identifyTag } from './resolve-release-tag.mjs';
 
 const apiChanged = 'DEV API changed during the test';
@@ -24,26 +24,6 @@ function apiReference({ version, commit, digest, lastRun } = {}) {
     'Incomplete API reference',
   );
   return { version, commit, digest, lastRun };
-}
-
-function checkRead(client, sample) {
-  const front = client === 'Front';
-  const { account } = sample;
-  assert(
-    account?.id === (front ? 'pp-customer' : 'pp-reviewer') &&
-      account.emailVerified === true &&
-      isDeepStrictEqual(account.roles, [front ? 'CUSTOMER' : 'ADMIN']),
-    'Invalid PP test account',
-  );
-  // The fictitious Admin server reads the review queue on behalf of its client.
-  const page = front ? sample.directory : sample.verifications;
-  assert(
-    Array.isArray(page?.items) &&
-      page.items.length === 0 &&
-      page.nextCursor === null,
-    'Unexpected response for the empty test page',
-  );
-  return front ? 'directory' : 'verifications via Admin server';
 }
 
 function rehearse(client, version) {
