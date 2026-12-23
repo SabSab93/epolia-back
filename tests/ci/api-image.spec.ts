@@ -99,7 +99,13 @@ function run(
   };
 }
 
-it.each(['test-222-rc1', 'v2.3.4-rc0', 'v2.3.4'])(
+it.each([
+  'test-photo',
+  'test-connexion-rc2',
+  'test-222-rc1',
+  'v2.3.4-rc0',
+  'v2.3.4',
+])(
   'builds only the missing image for %s and reuses the digest on retry',
   (tag) => {
     const expected = `image=registry/api@${digest}\ndigest=${digest}\n`;
@@ -125,6 +131,9 @@ it.each([
   ['orphaned candidate', 'v2.3.4-rc1', { candidate: digest, missing: true }],
   ['incorrect revision', 'v1.0.0', { revision: 'd'.repeat(40) }],
   ['registry error', 'test-222-rc0', { error: 'access denied' }],
+  ['empty test name', 'test-', {}],
+  ['uppercase test tag', 'test-Photo', {}],
+  ['untagged feature', 'feature-photo', {}],
   ['old DEV tag', 'dev-222-rc0', {}],
   ['old PP tag', 'pp-v1.0.0-rc0', {}],
   ['invalid candidate number', 'v1.0.0-rc01', {}],

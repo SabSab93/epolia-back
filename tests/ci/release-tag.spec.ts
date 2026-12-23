@@ -74,6 +74,20 @@ it.each([0, 1])(
   },
 );
 
+it.each([
+  'test-photo',
+  'test-connexion-rc2',
+  'test-221',
+  'test-api_v1.2',
+  'test-' + 'a'.repeat(123),
+])('routes a free-form feature tag %s only to DEV', (tag) => {
+  git('tag', tag, feature);
+  expect(run(tag, feature)).toEqual({
+    status: 0,
+    outputs: 'target=test\ncommit=' + feature + '\n',
+  });
+});
+
 it('allows an annotated candidate on main without a feature tag', () => {
   const tag = 'v2.3.4-rc0';
   git('tag', '-a', tag, '-m', 'candidate', main);
@@ -114,10 +128,10 @@ it.each([
 it.each([
   'Test-229-rc0',
   'test-223-RC1',
-  'test-221',
-  'test-0-rc0',
-  'test-221-rc01',
-  'test-0221-rc0',
+  'test-',
+  'test-cours/photo',
+  'test-Portrait',
+  'test-' + 'a'.repeat(124),
   'dev-222-rc0',
   'dev-v2.3.4-rc0',
   'pp-v2.3.4-rc0',

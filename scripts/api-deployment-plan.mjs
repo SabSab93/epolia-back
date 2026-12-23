@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git, resolveRelease } from './resolve-release-tag.mjs';
+import { git, identifyTag, resolveRelease } from './resolve-release-tag.mjs';
+import { simulateDevApply } from './simulate-dev-apply.mjs';
 
 const env = process.env;
 const digest = /^sha256:[0-9a-f]{64}$/;
@@ -51,9 +52,10 @@ function buildPlan() {
     readFileSync('tests/ci/fixtures/api-deployments.json', 'utf8'),
   )[target];
   assert(current?.costInCents === 0, 'Unknown or paid operation');
+  const previous = identifyTag(current.version);
   assert(
-    /^v\d+\.\d+\.\d+(-rc\d+)?$/.test(current.version),
-    'Missing current version',
+    !manual || previous.target === 'prod',
+    'Expected a stable PROD version',
   );
   assert(
     /^[a-f0-9]{40}$/.test(current.commit) && digest.test(current.digest),
@@ -78,7 +80,11 @@ function buildPlan() {
     .filter(([name, blob]) => current.reviewedMigrations?.[name] !== blob)
     .map(([name]) => name);
   const dependencies = clients.map(
-    (name) => name + ' ' + current.clients[name],
+    (name) =>
+      (['DEV', 'PP'].includes(name) ? 'Front ' : '') +
+      name +
+      ' ' +
+      current.clients[name],
   );
   return {
     target,
@@ -91,6 +97,7 @@ function buildPlan() {
     pending,
     blocked,
     planner: git('rev-parse', 'HEAD'),
+    runNumber: Number(env.GITHUB_RUN_NUMBER),
   };
 }
 
@@ -118,12 +125,7 @@ function simulate(step) {
       readFileSync(file, 'utf8') === snapshot,
       'Plan changed. Run Execute Plan again.',
     );
-    appendFileSync(
-      env.GITHUB_STEP_SUMMARY,
-      '### Execute Apply (simulation only)\n\nVerified test plan for ' +
-        tag +
-        '. No changes made.\n',
-    );
+    simulateDevApply(plan);
     return;
   }
   const lines = [
@@ -135,7 +137,7 @@ function simulate(step) {
     '- Repository: ' + plan.repo,
     '- Target: ' +
       (target === 'test'
-        ? 'test (DEV and PP share this API and database)'
+        ? 'DEV API (used by the DEV and PP sites)'
         : 'prod (manual rehearsal, declared image only)'),
     '- Current API: ' + current.version + ' at ' + current.commit,
     '- Requested API: ' + tag + ' at ' + commit,
