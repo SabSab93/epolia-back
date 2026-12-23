@@ -191,3 +191,20 @@ Pour une évolution commune, **Execute Plan** vérifie que l’API candidate res
 Rejouer les scénarios avec `npm test -- --runInBand tests/ci/api-deployment-plan.spec.ts`. Avant une livraison réelle, relever les versions servies et les fonctions disponibles sur la cible dans chaque dépôt.
 
 Pour répéter le circuit sans publication, exécuter `npm test -- --runInBand tests/ci`. Les tests créent leurs tags dans des dépôts temporaires isolés.
+
+### Tester une interface PP pendant une mise à jour DEV
+
+Le Front PP garde la version déployée. Dès que le Back DEV change, les nouvelles requêtes PP utilisent la nouvelle API. Aucun tag Back, redéploiement du site ou blocage de la DEV n’est nécessaire.
+
+Choisir uniquement l’interface à tester. Ces exemples simulent sa version PP `0.2.0` à partir d’un inventaire initial en `0.1.0`, avec des [données fictives](tests/ci/fixtures/pp-checks.json), sans accès réseau ni écriture en base.
+
+```sh
+node scripts/simulate-pp-check.mjs Front 0.2.0
+node scripts/simulate-pp-check.mjs Admin 0.2.0
+```
+
+Le Front simule la lecture de la liste des étudiants. L’Admin passe par un serveur Admin simulé pour lire la file des justificatifs, avec un autre compte fictif. La version attendue du Back provient de [l’inventaire DEV](tests/ci/fixtures/api-deployments.json).
+
+**Test à refaire** concerne uniquement la recette. Si la version attendue manque, si le Back change ou si une vérification échoue, consulter le rapport puis relancer le test sur la version DEV en service. Chaque essai conserve un rapport distinct dans `.cache/pp-checks` ou `RUNNER_TEMP/pp-checks` sur le runner.
+
+Pour la recette réelle, il reste à relever la version, le commit et l’identifiant de l’image auprès de l’hébergeur avant et après le test. La route `/api/health` indique seulement si l’API répond.
