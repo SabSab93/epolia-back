@@ -8,6 +8,30 @@ export function webClients(target) {
   return target === 'test' ? ['DEV', 'PP', 'Admin'] : ['Front', 'Admin'];
 }
 
+export function checkClient(name, release, requirements, capabilities) {
+  assert(Array.isArray(capabilities), 'Unknown API capabilities');
+  const site = name === 'DEV' || name === 'PP';
+  const product = site ? 'Front' : name;
+  assert(
+    typeof release === 'string' && version.test(release),
+    'Missing client version',
+  );
+  const label = (site ? 'Front ' : '') + name + ' ' + release;
+  const required = requirements?.[product]?.[release];
+  assert(
+    Array.isArray(required) &&
+      required.length &&
+      required.every(
+        (item) => typeof item === 'string' && /^[a-z][a-z0-9.-]*$/.test(item),
+      ),
+    'Unknown requirements for ' + label,
+  );
+  for (const feature of required) {
+    assert(capabilities.includes(feature), label + ' requires ' + feature);
+  }
+  return label + ' (' + required.join(', ') + ')';
+}
+
 // Both web sites use the same Front contract, possibly at different versions.
 export function checkClients(target, current, requirements, capabilities) {
   assert(identifyTag(current.version).target === target, 'Wrong API target');
@@ -16,36 +40,14 @@ export function checkClients(target, current, requirements, capabilities) {
       /^sha256:[a-f0-9]{64}$/.test(current.digest),
     'Missing rollback reference',
   );
-  assert(Array.isArray(capabilities), 'Unknown API capabilities');
   const { installedMobile } = current;
   assert(
     Array.isArray(installedMobile) && installedMobile.length,
     'Missing installed mobile versions',
   );
 
-  function check(name, release) {
-    const site = name === 'DEV' || name === 'PP';
-    const product = site ? 'Front' : name;
-    assert(
-      typeof release === 'string' && version.test(release),
-      'Missing client version',
-    );
-    const label = (site ? 'Front ' : '') + name + ' ' + release;
-    const required = requirements?.[product]?.[release];
-    assert(
-      Array.isArray(required) &&
-        required.length &&
-        required.every(
-          (item) => typeof item === 'string' && /^[a-z][a-z0-9.-]*$/.test(item),
-        ),
-      'Unknown requirements for ' + label,
-    );
-    for (const feature of required) {
-      assert(capabilities.includes(feature), label + ' requires ' + feature);
-    }
-    return label + ' (' + required.join(', ') + ')';
-  }
-
+  const check = (name, release) =>
+    checkClient(name, release, requirements, capabilities);
   return [
     ...webClients(target).map((name) => check(name, current.clients?.[name])),
     ...installedMobile.map((release) => check('Mobile', release)),
