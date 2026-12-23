@@ -1,0 +1,85 @@
+{
+  "requirements": {
+    "Front": {
+      "0.1.0": ["directory"],
+      "0.2.0": ["directory", "directory.map"],
+      "0.3.0": ["directory", "directory.map", "directory.filters"]
+    },
+    "Admin": {
+      "0.1.0": ["verifications"],
+      "0.2.0": ["verifications", "verifications.renewals"]
+    },
+    "Mobile": {
+      "0.0.9": ["account", "directory"],
+      "0.1.0": ["directory"]
+    }
+  },
+  "test": {
+    "version": "v0.0.1-rc0",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "capabilities": [
+      "account",
+      "directory",
+      "directory.map",
+      "verifications",
+      "verifications.renewals"
+    ],
+    "installedMobile": ["0.0.9", "0.1.0"],
+    "clients": {
+      "DEV": "0.1.0",
+      "PP": "0.1.0",
+      "Admin": "0.1.0"
+    },
+    "costInCents": 0,
+    "reviewedMigrations": {},
+    "lastRun": 0,
+    "simulation": {
+      "database": "dev",
+      "candidateCapabilities": [
+        "account",
+        "directory",
+        "directory.map",
+        "directory.filters",
+        "verifications",
+        "verifications.renewals"
+      ],
+      "clientServed": "requested",
+      "migrations": "ok",
+      "deployment": "ok",
+      "served": "requested",
+      "health": {
+        "status": "ok"
+      },
+      "directoryStatus": 200,
+      "account": {
+        "id": "demo-student",
+        "emailVerified": true,
+        "roles": ["STUDENT"]
+      }
+    }
+  },
+  "prod": {
+    "version": "v0.0.1",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "capabilities": ["account", "directory", "verifications"],
+    "installedMobile": ["0.0.9", "0.1.0"],
+    "clients": {
+      "Front": "0.1.0",
+      "Admin": "0.1.0"
+    },
+    "costInCents": 0,
+    "reviewedMigrations": {},
+    "simulation": {
+      "backup": "ready",
+      "candidateCapabilities": [
+        "account",
+        "directory",
+        "directory.map",
+        "verifications"
+      ],
+      "clientServed": "requested"
+    }
+  }
+}

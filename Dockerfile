@@ -23,15 +23,16 @@ COPY package*.json ./
 # --ignore-scripts: skips the dev-only "prepare" hook (husky).
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-# Schema, migrations and Prisma config, so the host can run `npx prisma migrate deploy`.
+# Keep the migration history and the local CLI for the startup check.
 COPY prisma ./prisma
 COPY prisma.config.ts ./
-RUN npx prisma generate
+RUN node_modules/.bin/prisma generate
 
 COPY --from=build /app/dist ./dist
 
 # The API does not need root rights.
 USER node
+RUN test -x node_modules/.bin/prisma && test -r dist/prisma/prepare-database.js
 
 EXPOSE 3000
 

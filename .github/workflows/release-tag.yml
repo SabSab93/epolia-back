@@ -1,0 +1,140 @@
+name: API release (simulation)
+run-name: API / ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  identify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.tag.outputs.target }}
+      issue: ${{ steps.tag.outputs.issue }}
+      version: ${{ steps.tag.outputs.version }}
+      rc: ${{ steps.tag.outputs.rc }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - name: Read the validator from main and fetch all refs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Identify the release tag and commit
+        id: tag
+        run: node scripts/resolve-release-tag.mjs
+
+  validate:
+    name: Tests / quality
+    needs: identify
+    if: needs.identify.outputs.target == 'test' || needs.identify.outputs.target == 'prod'
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.identify.outputs.commit }}
+
+  image:
+    name: Build Docker
+    needs: [identify, validate]
+    if: github.event_name == 'push' && needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: api-image
+      queue: max
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Read the publisher from main and fetch the validated commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Recheck the tag and release branch after the tests and queue
+        run: node scripts/resolve-release-tag.mjs
+
+      - name: Sign in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish or reuse the validated API image
+        id: publish
+        env:
+          COMMIT: ${{ needs.identify.outputs.commit }}
+        run: bash scripts/publish-api-image.sh "ghcr.io/${GITHUB_REPOSITORY,,}"
+
+  plan:
+    name: Execute Plan
+    needs: [identify, validate, image]
+    runs-on: ubuntu-latest
+    permissions: &inspect
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      approvals: ${{ steps.previous.outputs.approvals }}
+    env: &build
+      TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
+      CHECKS: ${{ needs.validate.result }}
+      TESTED_IMAGE: ${{ needs.image.outputs.image }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - &registry
+        name: Inspect the production image with read-only access
+        if: needs.identify.outputs.target == 'prod'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: previous
+        if: needs.identify.outputs.target == 'prod'
+        name: Record earlier approvals for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            | jq -c '[.[] | select(.state == "approved" and any(.environments[]; .name == "prod-simulation")) | .user.login]')
+          echo "approvals=$before" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/api-deployment-plan.mjs plan
+
+  apply:
+    name: Execute Apply
+    needs: [identify, validate, image, plan]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.identify.outputs.target == 'test' && 'dev-simulation' || 'prod-simulation' }}
+      deployment: false
+    concurrency:
+      group: api-simulation-${{ needs.identify.outputs.target }}
+      queue: max
+    permissions: *inspect
+    env: *build
+    steps:
+      - *checkout
+      - *registry
+      - name: Recheck the plan and simulate Apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_APPROVALS: ${{ needs.plan.outputs.approvals }}
+          APPROVED_PLAN: ${{ needs.plan.outputs.plan }}
+        run: node scripts/api-deployment-plan.mjs apply
