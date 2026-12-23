@@ -72,6 +72,21 @@ Les routes utilisent le préfixe `/api`. L'authentification locale, les profils 
 
 Swagger regroupe les contrats des routes et les exemples d’appels.
 
+### Vérifier les migrations avant de servir l’API
+
+Dans **Tests / quality**, GitHub rejoue les migrations sur PostgreSQL 14 isolé. Le test part aussi d’une ancienne base avec des données fictives. Il vérifie que le serveur refuse de démarrer avant la mise à niveau, que la migration conserve les données et qu’un deuxième démarrage laisse la base intacte.
+
+Sur Render et dans l’image de production, le Back vérifie l’historique Prisma avant d’ouvrir le port HTTP. Par défaut, il lit la base avec `DATABASE_URL` sans lancer de migration. La connexion applicative doit pouvoir lire les colonnes `migration_name`, `checksum`, `finished_at` et `rolled_back_at` de `public._prisma_migrations`, ainsi que les colonnes applicatives vérifiées au démarrage. Le [test des droits](tests/integration/dev-migrations.sh) montre les droits minimaux du contrôle.
+
+**Activation ultérieure sur Render DEV uniquement**
+
+1. Vérifier la sauvegarde, le SQL et les droits des nouvelles tables, notamment les accès Supabase. L’historique doit déjà inclure `20261221160000_password_recovery`. Une base plus ancienne demande une intervention manuelle.
+2. Confirmer `NODE_ENV=production` pour l’image et `DEPLOY_ENV=dev` pour la cible. Renseigner `DEV_DATABASE_TARGET=<référence-projet>/postgres` à partir du projet Supabase vérifié indépendamment. Quand la PROD existera, renseigner aussi `PROD_DATABASE_TARGET` avec un projet distinct.
+3. Vérifier que `DATABASE_URL` et `DIRECT_URL` correspondent à cette DEV. Utiliser le port 5432 en direct ou via le pooler de session pour `DIRECT_URL`. Seul le paramètre facultatif `?schema=public` est accepté. Vérifier le certificat `DATABASE_SSL_CA`.
+4. Après validation, définir `PRISMA_MIGRATE_ON_START=true` sur ce service. Au prochain démarrage, le Back exécute `prisma migrate deploy` si nécessaire puis relit l’historique via la connexion applicative. Chaque redémarrage du service, y compris après une fusion automatique sur `main`, utilise ce réglage. Les simulations GitHub restent indépendantes.
+
+En cas de blocage, consulter le message de démarrage et vérifier la cible avant tout diagnostic avec `prisma migrate status`. Une migration inachevée, modifiée ou inconnue exige une revue de l’historique. Ne jamais réinitialiser une base partagée. Pour revenir à une image précédente, vérifier d’abord que son historique correspond toujours à la base. Aucun retour arrière SQL automatique.
+
 ### Vérifier l’API commune à DEV et PP
 
 Depuis le Back après `npm ci`, lancer le contrôle DEV. Pour la préproduction, utiliser l’origine HTTPS exacte du site approuvé dans `PP_ORIGIN`, sans chemin ni barre oblique finale.
@@ -81,7 +96,7 @@ node_modules/.bin/ts-node tests/smoke/shared-api.ts dev
 node_modules/.bin/ts-node tests/smoke/shared-api.ts pp "$PP_ORIGIN"
 ```
 
-Le contrôle interroge uniquement l’API DEV de [Front #86](https://github.com/SabSab93/epolia-front/issues/86), sans cookie, clé ni redirection. Il vérifie la santé, les réponses CORS et la lecture du catalogue. Le mode DEV laisse la PP non vérifiée. Le mode PP exige une origine distincte et compare les identifiants des domaines pour les deux origines. L’adresse PP sert uniquement d’en-tête `Origin`.
+Le contrôle interroge uniquement l’API DEV de [Front #86](https://github.com/SabSab93/epolia-front/issues/86), sans cookie, clé ni redirection. Il vérifie la santé, les réponses CORS, le catalogue et la liste publique des étudiants, même vide. Le mode DEV laisse la PP non vérifiée. Le mode PP exige une origine distincte et compare les identifiants des domaines pour les deux origines. L’adresse PP sert uniquement d’en-tête `Origin`.
 
 La [recette partagée](https://github.com/SabSab93/epolia-back/issues/220) reste soumise à trois vérifications complémentaires.
 
@@ -190,7 +205,7 @@ Pour le tag stable, ouvrir **Review deployments** → **prod-simulation** → **
 
 Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
 
-En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilité des clients. Elle simule les migrations approuvées avant la bascule vers l’image identifiée par son digest. Une image déjà en place est vérifiée sans seconde bascule. Les réponses simulées couvrent la version servie, `GET /api/health` et `GET /api/auth/me` pour un compte fictif. Le résumé conserve la référence précédente et indique l’étape en échec. Le retour arrière reste manuel.
+En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilité des clients. Elle simule les migrations approuvées avant la bascule vers l’image identifiée par son digest. Une image déjà en place est vérifiée sans seconde bascule. Les réponses simulées couvrent la version servie, `GET /api/health`, `GET /api/student-profiles` et `GET /api/auth/me` pour un compte fictif. Le résumé conserve la référence précédente et indique l’étape en échec. Le retour arrière reste manuel.
 
 GitHub met les simulations en file par cible. Chaque exécution démarre avec un dernier numéro de livraison fictif (`lastRun`). Les essais de doublons et de livraisons tardives restent isolés. Avant l’activation réelle, il faudra relire l’état partagé entre exécutions et vérifier que Render ne déploie pas déjà automatiquement.
 

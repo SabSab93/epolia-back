@@ -665,6 +665,7 @@ it('checks an image already in DEV without a second deployment', () => {
   expect(existsSync(deployed)).toBe(false);
   const output = readFileSync(summary, 'utf8');
   expect(output).toContain('GET /api/health passed');
+  expect(output).toContain('GET /api/student-profiles passed');
   expect(output).toContain('GET /api/auth/me passed');
   expect(output).not.toContain('Simulated API deployment');
 });
@@ -708,6 +709,7 @@ it.each([
     'GET /api/auth/me failed',
   ],
   [{ health: { status: 'unavailable' } }, 'GET /api/health failed'],
+  [{ directoryStatus: 500 }, 'GET /api/student-profiles failed (HTTP 500)'],
   [
     {
       account: {

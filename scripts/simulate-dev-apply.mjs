@@ -98,9 +98,18 @@ export function simulateDevApply(plan) {
       served.commit === commit && served.image === image,
       'Unexpected API version',
     );
-    record('Verified simulated release ' + tag + ' at ' + commit);
     assert(simulation.health?.status === 'ok', 'GET /api/health failed');
     record('Simulated GET /api/health passed');
+    if (simulation.directoryStatus !== 200) {
+      const status = Number.isInteger(simulation.directoryStatus)
+        ? 'HTTP ' + simulation.directoryStatus
+        : 'missing status';
+      const message =
+        'Simulated GET /api/student-profiles failed (' + status + ')';
+      record(message);
+      throw new Error(message);
+    }
+    record('Simulated GET /api/student-profiles passed');
     assert(
       simulation.account?.id === 'demo-student' &&
         simulation.account.emailVerified === true &&
@@ -113,6 +122,7 @@ export function simulateDevApply(plan) {
     if (!alreadyServed) {
       writeFileSync(file, JSON.stringify({ ...candidate, verified: true }));
     }
+    record('Verified simulated release ' + tag + ' at ' + commit);
     record('Result: verified. No API or database changes.');
   } catch (error) {
     record('Result: failed during ' + stage + '. No automatic rollback.');

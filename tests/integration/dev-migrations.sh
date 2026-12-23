@@ -10,7 +10,7 @@ export DEV_DATABASE_TARGET="local:${PGPORT:?}/$PGDATABASE"
 export DATABASE_URL="postgresql://api_runtime:ci@$PGHOST:$PGPORT/$PGDATABASE"
 export DIRECT_URL="postgresql://api_migrator:ci@$PGHOST:$PGPORT/$PGDATABASE"
 
-node_modules/.bin/ts-node prisma/check-dev-database.ts
+node dist/prisma/check-dev-database.js
 
 # Never reuse a database. Keep the existing upgrade test and its data separate.
 psql -X -v ON_ERROR_STOP=1 -d epolia_catalog_test -c "CREATE DATABASE epolia_migrations_test"
@@ -37,6 +37,11 @@ psql -X -v ON_ERROR_STOP=1 <<'SQL'
 REVOKE CREATE ON DATABASE epolia_migrations_test FROM api_migrator;
 SET ROLE api_migrator;
 GRANT INSERT, SELECT ON public.users TO api_runtime;
+GRANT SELECT (migration_name, checksum, finished_at, rolled_back_at) ON public._prisma_migrations TO api_runtime;
+GRANT SELECT (student_id) ON public.student_public_identities TO api_runtime;
+GRANT SELECT (state) ON public.student_educations TO api_runtime;
+GRANT SELECT (is_private) ON public.student_service_choices TO api_runtime;
+GRANT SELECT (user_id) ON public.password_recoveries TO api_runtime;
 SQL
 psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" <<'SQL'
 INSERT INTO public.users (id, email, birth_date, updated_at)
@@ -65,3 +70,10 @@ BEGIN
   END IF;
 END $$;
 SQL
+
+# Startup needs read-only access to the migration history, not migration logs or DDL.
+NODE_ENV=test DIRECT_URL='' node <<'JS'
+const { prepareDatabase } = require('./dist/prisma/prepare-database');
+const { prisma } = require('./dist/prisma/client');
+prepareDatabase().finally(() => prisma.$disconnect());
+JS

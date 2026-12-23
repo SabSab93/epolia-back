@@ -51,6 +51,7 @@
       "health": {
         "status": "ok"
       },
+      "directoryStatus": 200,
       "account": {
         "id": "demo-student",
         "emailVerified": true,

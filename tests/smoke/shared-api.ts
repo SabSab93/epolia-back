@@ -5,7 +5,10 @@ const devApi = 'https://epolia-api-dev.onrender.com';
 const devOrigin = 'https://epolia-dev.vercel.app';
 const unrelatedOrigin = 'https://unlisted.invalid';
 
-async function read(path: '/health' | '/domains', origin: string) {
+async function read(
+  path: '/health' | '/domains' | '/student-profiles',
+  origin: string,
+) {
   const response = await fetch(devApi + '/api' + path, {
     headers: { Origin: origin, Accept: 'application/json' },
     credentials: 'omit',
@@ -36,6 +39,16 @@ async function checkOrigin(origin: string) {
   );
   const domains = await read('/domains', origin);
   assert(Array.isArray(domains) && domains.length, 'Empty or invalid catalog');
+  const page = await read('/student-profiles', origin);
+  assert(
+    page &&
+      typeof page === 'object' &&
+      'items' in page &&
+      Array.isArray(page.items) &&
+      'nextCursor' in page &&
+      (page.nextCursor === null || typeof page.nextCursor === 'string'),
+    'Invalid directory response',
+  );
   return domains
     .map((domain) => {
       const id: unknown = domain?.id;

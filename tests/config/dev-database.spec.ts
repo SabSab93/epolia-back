@@ -1,4 +1,4 @@
-import { isDevDatabase } from '@root/prisma/check-dev-database';
+import { isDevDatabase } from '@/prisma/check-dev-database';
 
 const dev = {
   DEPLOY_ENV: 'dev',

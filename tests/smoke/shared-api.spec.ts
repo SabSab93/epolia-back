@@ -4,6 +4,7 @@ const dev = 'https://epolia-dev.vercel.app';
 const pp = 'https://candidate.example';
 const api = 'https://epolia-api-dev.onrender.com/api';
 const health = { status: 'ok' };
+const directory = { items: [], nextCursor: null };
 const catalog = [{ id: 'one' }, { id: 'two' }];
 
 function reply(data: unknown, origin = dev) {
@@ -12,13 +13,14 @@ function reply(data: unknown, origin = dev) {
   });
 }
 
-function mockDev(probe = reply(health)) {
+function mockDev(probe = reply(health), page = reply(directory)) {
   return jest
     .spyOn(globalThis, 'fetch')
     .mockRejectedValue(new Error('Unexpected request'))
     .mockResolvedValueOnce(probe)
     .mockResolvedValueOnce(reply(health))
-    .mockResolvedValueOnce(reply(catalog));
+    .mockResolvedValueOnce(reply(catalog))
+    .mockResolvedValueOnce(page);
 }
 
 describe('shared DEV API check', () => {
@@ -27,18 +29,34 @@ describe('shared DEV API check', () => {
   it('distinguishes a DEV check from a PP check', async () => {
     const calls = mockDev();
     await expect(checkSharedApi(['dev'])).resolves.toMatch('PP not checked');
-    expect(calls).toHaveBeenCalledTimes(3);
+    expect(calls).toHaveBeenCalledTimes(4);
   });
+
+  it.each([
+    [new Response(null, { status: 500 }), '/student-profiles: HTTP 500'],
+    [reply({ items: [] }), 'Invalid directory response'],
+  ] as const)(
+    'rejects a broken directory even with a healthy catalog (%#)',
+    async (page, message) => {
+      mockDev(reply(health), page);
+      await expect(checkSharedApi(['dev'])).rejects.toThrow(message);
+    },
+  );
 
   it('reads only the DEV API, even when testing the PP origin', async () => {
     const calls = mockDev(Response.json(health))
       .mockResolvedValueOnce(reply(health, pp))
-      .mockResolvedValueOnce(reply([...catalog].reverse(), pp));
+      .mockResolvedValueOnce(reply([...catalog].reverse(), pp))
+      .mockResolvedValueOnce(reply(directory, pp));
     await expect(checkSharedApi(['pp', pp])).resolves.toMatch('DEV and PP');
-    const origins = ['https://unlisted.invalid', dev, dev, pp, pp];
+    const origins = ['https://unlisted.invalid', dev, dev, dev, pp, pp, pp];
     expect(calls).toHaveBeenCalledTimes(origins.length);
     calls.mock.calls.forEach(([url, opts], i) => {
-      expect([api + '/health', api + '/domains']).toContain(url);
+      expect([
+        api + '/health',
+        api + '/domains',
+        api + '/student-profiles',
+      ]).toContain(url);
       expect(opts?.method ?? 'GET').toBe('GET');
       expect(opts?.credentials).toBe('omit');
       expect(opts?.redirect).toBe('error');
@@ -84,7 +102,8 @@ describe('shared DEV API check', () => {
     async (response, reason) => {
       mockDev()
         .mockResolvedValueOnce(reply(health, pp))
-        .mockResolvedValueOnce(response);
+        .mockResolvedValueOnce(response)
+        .mockResolvedValueOnce(reply(directory, pp));
       await expect(checkSharedApi(['pp', pp])).rejects.toThrow(reason);
     },
   );
