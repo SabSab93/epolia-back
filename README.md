@@ -148,11 +148,11 @@ Le [workflow des tags](.github/workflows/release-tag.yml) prépare une image de 
 | --- | --- | --- |
 | `test-photo`, `test-224-rc1` | DEV, test de fonctionnalité | Tout commit présent sur une branche poussée. |
 | `v2.3.4-rc0` | DEV, version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
-| `v2.3.4` | Préparation de la PROD | Même règle de branche, sans passage préalable obligatoire par un candidat. |
+| `v2.3.4` | PROD simulée | Même règle de branche, sans passage préalable obligatoire par un candidat. |
 
 Le Back a deux cibles, DEV et PROD. La cible technique `test` désigne la DEV. Les sites Front DEV et PP appellent cette même API. Prévenir l’équipe sur Teams avant de changer la DEV. La coordination est manuelle.
 
-Après `test-`, choisir un nom en minuscules commençant par une lettre ou un chiffre. Les chiffres, tirets, points et tirets bas sont acceptés dans un tag Git valide de 128 caractères au plus. Le numéro d’issue et le suffixe `-rcN` sont facultatifs. Pousser les tags un par un et choisir un nouveau nom à chaque correction. Seule une version stable `vX.Y.Z` peut servir au lancement manuel de la PROD.
+Après `test-`, choisir un nom en minuscules commençant par une lettre ou un chiffre. Les chiffres, tirets, points et tirets bas sont acceptés dans un tag Git valide de 128 caractères au plus. Le numéro d’issue et le suffixe `-rcN` sont facultatifs. Seule une version stable `vX.Y.Z` ouvre la confirmation de la PROD.
 
 La CI rejoue les contrôles du commit exact, y compris PostgreSQL et ClamAV. Seul le job de publication dispose du droit d’écriture dans GitHub Container Registry (GHCR) via le jeton temporaire GitHub.
 
@@ -162,20 +162,14 @@ Le résumé GitHub Actions associe le tag, le commit et la référence immuable 
 
 ### Simuler la livraison de l’API
 
-Dans **Actions → Publish tagged API images and simulate deployment**, ouvrir le résumé de l’exécution.
+Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **API release (simulation)**, la même exécution contrôle le tag, lance **Tests**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
 
-- Avec un tag de test ou une version candidate, la CI vérifie le commit puis publie ou réutilise réellement son image GHCR. **Execute Plan** affiche les changements prévus. **Execute Apply** relit les références et compare le plan complet. Tout écart impose de refaire le plan.
-- Un tag stable prépare uniquement l’image. Il ne lance jamais la simulation PROD.
+- Un tag de test ou une version candidate lance Apply automatiquement sur la cible DEV.
+- Un tag stable prépare le plan PROD sans ressaisie. Examiner les versions, les clients, les migrations, la sauvegarde requise et la version de repli avant de confirmer. Le contrôle relit l’image, le plan et les droits. Aucune sauvegarde ni migration réelle.
 
-#### Répéter une livraison PROD
+Dans **Actions**, ouvrir l’exécution au nom du tag pour voir les étapes et leur résultat. Seul **Execute Apply** de la cible choisie s’exécute. GitHub indique l’autre comme ignoré. Après un incident temporaire, utiliser **Re-run jobs** → **Re-run all jobs** sur cette exécution pour recalculer le plan et refaire la confirmation PROD. Le tag et le commit restent identiques. Pour corriger le code, pousser un nouveau tag.
 
-Le bouton [Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) sera disponible après intégration du workflow dans `main`. Il faut un tag stable existant et son image publiée.
-
-1. Depuis la branche protégée `main`, saisir uniquement le tag, par exemple `v2.3.4`. Il doit pointer sur le dernier commit de `main` ou de `release/v2.3.4`. Aucun essai DEV ou PP préalable n’est requis.
-2. Lire **Execute Plan**. Vérifier la version demandée, les clients compatibles, les migrations, la sauvegarde requise et la version de repli. La lecture de l’image dans GHCR est réelle. La base et le serveur PROD sont fictifs.
-3. Sabrina ou Mélissa, y compris celle qui a lancé le test, peut [confirmer dans GitHub](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) via **Review deployments** → **prod-simulation** → **Approve and deploy**, ou refuser. Malgré le nom du bouton, **Execute Apply** vérifie seulement les droits, l’image et le plan. Il ne crée aucune sauvegarde, ne migre aucune base et ne déploie rien.
-
-En cas de refus, de changement ou d’erreur, corriger la cause et repartir de **Run workflow**. Une relance de l’ancienne exécution ne peut pas réutiliser son approbation.
+Pour le tag stable, ouvrir **Review deployments** → **prod-simulation** → **Approve and deploy**. La personne qui a poussé le tag peut confirmer. Garder la liste des approbateurs de cet environnement GitHub à jour lors de chaque arrivée ou départ de collaborateurs en écriture. La confirmation ne déclenche aucun déploiement réel.
 
 Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
 

@@ -55,33 +55,32 @@ export function resolveRelease() {
   const { GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REF, GITHUB_SHA } =
     process.env;
   const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8'));
-  const manual = GITHUB_EVENT_NAME === 'workflow_dispatch';
-  if (manual) {
-    assert(GITHUB_REF === 'refs/heads/main', 'Start the simulation from main');
-  } else {
+  assert(
+    GITHUB_EVENT_NAME === 'push' &&
+      GITHUB_REF.startsWith('refs/tags/') &&
+      event.ref === GITHUB_REF &&
+      event.created === true &&
+      event.deleted === false &&
+      event.forced === false,
+    'Expected a newly created tag',
+  );
+  const tag = GITHUB_REF.slice('refs/tags/'.length);
+  const release = identifyTag(tag);
+  if (release.target === 'prod') {
     assert(
-      GITHUB_EVENT_NAME === 'push' &&
-        GITHUB_REF.startsWith('refs/tags/') &&
-        event.ref === GITHUB_REF &&
-        event.created === true &&
-        event.deleted === false &&
-        event.forced === false,
-      'Expected a newly created tag',
+      process.env.GITHUB_REF_PROTECTED === 'true',
+      'Expected a protected stable tag',
     );
   }
-  const tag = manual ? event.inputs.tag : GITHUB_REF.slice('refs/tags/'.length);
-  const release = identifyTag(tag);
-  assert(!manual || release.target === 'prod', 'A stable tag is required');
   // An annotated tag has its own object ID. Always report the underlying commit.
   const object = git('show-ref', '--hash', '--verify', `refs/tags/${tag}`);
   const commit = git('rev-parse', '--verify', `${object}^{commit}`);
-  if (!manual) {
-    assert(
-      [object, commit].includes(event.after) &&
-        [object, commit].includes(GITHUB_SHA),
-      'The tag no longer matches the push',
-    );
-  }
+
+  assert(
+    [object, commit].includes(event.after) &&
+      [object, commit].includes(GITHUB_SHA),
+    'The tag no longer matches the push',
+  );
 
   if (release.version) {
     checkVersionTip(release.version, commit);

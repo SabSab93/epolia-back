@@ -34,7 +34,13 @@ beforeAll(() => {
 
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
-function run(tag: string, commit: string, changes = {}, eventName = 'push') {
+function run(
+  tag: string,
+  commit: string,
+  changes = {},
+  eventName = 'push',
+  protectedRef = 'true',
+) {
   const event = {
     ref: `refs/tags/${tag}`,
     after: commit,
@@ -52,6 +58,7 @@ function run(tag: string, commit: string, changes = {}, eventName = 'push') {
       GITHUB_EVENT_NAME: eventName,
       GITHUB_EVENT_PATH: eventFile,
       GITHUB_REF: event.ref,
+      GITHUB_REF_PROTECTED: protectedRef,
       GITHUB_SHA: commit,
       GITHUB_OUTPUT: output,
     },
@@ -99,6 +106,7 @@ it('allows an annotated candidate on main without a feature tag', () => {
 
 it('allows a stable tag on main without a release branch or a prior candidate', () => {
   git('tag', 'v1.0.0', main);
+  expect(run('v1.0.0', main, {}, 'push', 'false')).toEqual(rejected);
   expect(run('v1.0.0', main)).toEqual({
     status: 0,
     outputs: `target=prod\nversion=v1.0.0\ncommit=${main}\n`,

@@ -1,20 +1,16 @@
-name: Publish tagged API images and simulate deployment
+name: API release (simulation)
+run-name: API / ${{ github.ref_name }}
 
 on:
   push:
     tags: ['**']
-  workflow_dispatch:
-    inputs:
-      tag:
-        type: string
-        required: true
-        description: Simulation PROD depuis main uniquement. Version stable (ex. v2.3.4)
 
 permissions:
   contents: read
 
 jobs:
   identify:
+    name: Verify tag
     runs-on: ubuntu-latest
     outputs:
       target: ${{ steps.tag.outputs.target }}
@@ -35,6 +31,7 @@ jobs:
         run: node scripts/resolve-release-tag.mjs
 
   validate:
+    name: Tests
     needs: identify
     if: needs.identify.outputs.target == 'test' || needs.identify.outputs.target == 'prod'
     uses: ./.github/workflows/ci.yml
@@ -42,6 +39,7 @@ jobs:
       commit: ${{ needs.identify.outputs.commit }}
 
   image:
+    name: Build Docker
     needs: [identify, validate]
     if: github.event_name == 'push' && needs.validate.result == 'success'
     runs-on: ubuntu-latest
@@ -76,91 +74,79 @@ jobs:
           COMMIT: ${{ needs.identify.outputs.commit }}
         run: bash scripts/publish-api-image.sh "ghcr.io/${GITHUB_REPOSITORY,,}"
 
-  simulate:
-    name: Simulate the DEV API deployment
-    concurrency:
-      group: api-simulation-${{ needs.identify.outputs.target }}
-      queue: max
+  plan:
+    name: Execute Plan
     needs: [identify, validate, image]
-    if: github.event_name == 'push' && needs.identify.outputs.target == 'test'
     runs-on: ubuntu-latest
-    env:
-      TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
-      CHECKS: ${{ needs.validate.result }}
-      TESTED_IMAGE: ${{ needs.image.outputs.image }}
-      IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
-    steps:
-      - name: Read the simulation and its fixtures from main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Execute Plan
-        run: node scripts/api-deployment-plan.mjs plan
-      - name: Refresh references before comparing the test plan
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/main
-          fetch-depth: 0
-          persist-credentials: false
-          path: refreshed
-      - name: Execute Apply (simulation only)
-        working-directory: refreshed
-        run: node scripts/api-deployment-plan.mjs apply
-
-  prod-plan:
-    name: Execute Plan (PROD simulation)
-    needs: [identify, validate]
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      needs.identify.outputs.target == 'prod'
-    runs-on: ubuntu-latest
-    permissions:
+    permissions: &inspect
       contents: read
       actions: read
       packages: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
+      approvals: ${{ steps.previous.outputs.approvals }}
+    env: &build
+      TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
+      CHECKS: ${{ needs.validate.result }}
+      TESTED_IMAGE: ${{ needs.image.outputs.image }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
-      - name: Execute Plan
-        id: plan
+      - &registry
+        name: Inspect the production image with read-only access
+        if: needs.identify.outputs.target == 'prod'
         env:
           GH_TOKEN: ${{ github.token }}
-          TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
-          CHECKS: ${{ needs.validate.result }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: previous
+        if: needs.identify.outputs.target == 'prod'
+        name: Record earlier approvals for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          node scripts/api-deployment-plan.mjs plan
+          before=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            | jq -c '[.[] | select(.state == "approved" and any(.environments[]; .name == "prod-simulation")) | .user.login]')
+          echo "approvals=$before" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/api-deployment-plan.mjs plan
+
+  apply:
+    name: Execute Apply (DEV)
+    if: needs.identify.outputs.target == 'test'
+    needs: &planned [identify, validate, image, plan]
+    concurrency:
+      group: api-simulation-test
+      queue: max
+    runs-on: ubuntu-latest
+    env: *build
+    steps: &apply
+      - *checkout
+      - *registry
+      - name: Recheck the plan and simulate Apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_APPROVALS: ${{ needs.plan.outputs.approvals }}
+          APPROVED_PLAN: ${{ needs.plan.outputs.plan }}
+        run: node scripts/api-deployment-plan.mjs apply
 
   prod-apply:
-    name: Execute Apply (PROD simulation only)
-    needs: [identify, validate, prod-plan]
-    if: github.event_name == 'workflow_dispatch' && needs.prod-plan.outputs.plan != ''
+    name: Execute Apply (PROD)
+    if: needs.identify.outputs.target == 'prod'
+    needs: *planned
     environment:
       name: prod-simulation
       deployment: false
-    concurrency: api-simulation-prod
+    concurrency:
+      group: api-simulation-prod
+      queue: max
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Execute Apply
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TESTED_COMMIT: ${{ needs.identify.outputs.commit }}
-          CHECKS: ${{ needs.validate.result }}
-          APPROVED_PLAN: ${{ needs.prod-plan.outputs.plan }}
-        run: |
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          node scripts/api-deployment-plan.mjs apply
+    permissions: *inspect
+    env: *build
+    steps: *apply

@@ -30,11 +30,7 @@ function migrations(commit) {
 
 function buildPlan(step) {
   const { tag, target, commit } = resolveRelease();
-  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
-  assert(
-    target === (manual ? 'prod' : 'test'),
-    'Production requires a manual plan',
-  );
+  const production = target === 'prod';
   assert(
     env.CHECKS === 'success' && commit === env.TESTED_COMMIT,
     'Unverified commit',
@@ -42,14 +38,14 @@ function buildPlan(step) {
   const repo = env.GITHUB_REPOSITORY.toLowerCase();
   assert(repo === 'sabsab93/epolia-back', 'Invalid API repository');
   const planner = git('rev-parse', 'HEAD');
-  const authorization = manual ? checkProdAccess(step, planner) : undefined;
-  const imageDigest = manual
+  const authorization = production ? checkProdAccess(step, planner) : undefined;
+  const imageDigest = production
     ? inspectProdImage(repo, tag, commit)
     : env.IMAGE_DIGEST;
   assert(digest.test(imageDigest), 'Invalid API image');
   const image = 'ghcr.io/' + repo + '@' + imageDigest;
   assert(
-    manual || env.TESTED_IMAGE === image,
+    env.TESTED_IMAGE === image && env.IMAGE_DIGEST === imageDigest,
     'Image differs from the validated build',
   );
 
@@ -112,11 +108,13 @@ function simulate(step) {
   const snapshot = JSON.stringify(plan);
   // The protected job runs on a different runner. Only pass the plan fingerprint.
   const fingerprint = createHash('sha256').update(snapshot).digest('hex');
-  if (step === 'apply' && target === 'prod') {
+  if (step === 'apply') {
     assert(
       blocked.length === 0 && env.APPROVED_PLAN === fingerprint,
-      'Plan changed. Start a new simulation.',
+      'Plan changed. Re-run all jobs for this tag.',
     );
+  }
+  if (step === 'apply' && target === 'prod') {
     assert(
       current.simulation.backup === 'ready',
       'Simulated backup unavailable',
@@ -141,14 +139,7 @@ function simulate(step) {
     return;
   }
   if (step === 'apply') {
-    assert(
-      target === 'test' && blocked.length === 0,
-      'Apply is restricted to approved test plans',
-    );
-    assert(
-      readFileSync(file, 'utf8') === snapshot,
-      'Plan changed. Run Execute Plan again.',
-    );
+    writeFileSync(file, snapshot, { mode: 0o600 });
     simulateDevApply(plan);
     return;
   }
@@ -189,10 +180,10 @@ function simulate(step) {
       current.simulation.backup === 'ready',
       'Simulated backup unavailable',
     );
-    appendFileSync(env.GITHUB_OUTPUT, 'plan=' + fingerprint + '\n');
-    return;
+  } else {
+    writeFileSync(file, snapshot, { flag: 'wx', mode: 0o600 });
   }
-  writeFileSync(file, snapshot, { flag: 'wx', mode: 0o600 });
+  appendFileSync(env.GITHUB_OUTPUT, 'plan=' + fingerprint + '\n');
 }
 
 try {
