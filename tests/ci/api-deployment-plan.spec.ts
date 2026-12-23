@@ -238,6 +238,173 @@ function scenario(values: Record<string, unknown>) {
   baseline({ simulation: { ...state.test.simulation, ...values } });
 }
 
+function client(...args: string[]) {
+  const result = spawnSync(
+    process.execPath,
+    [resolve('scripts/simulate-client-release.mjs'), ...args],
+    {
+      cwd,
+      env: { ...env, RUNNER_TEMP: cwd },
+      encoding: 'utf8',
+    },
+  );
+  return { status: result.status, report: result.stdout + result.stderr };
+}
+
+it.each([
+  ['DEV', 'Front DEV 0.2.0', 'Front PP 0.1.0', 'Admin 0.1.0'],
+  ['PP', 'Front PP 0.2.0', 'Front DEV 0.1.0', 'Admin 0.1.0'],
+  ['Admin', 'Admin 0.2.0', 'Front DEV 0.1.0', 'Front PP 0.1.0'],
+])(
+  'rehearses %s alone against the API already serving DEV',
+  (name, ...versions) => {
+    const result = client('test', name, '0.2.0');
+    expect(result.status).toBe(0);
+    for (const value of [
+      ...versions,
+      state.test.digest,
+      current,
+      'Mobile 0.0.9',
+    ])
+      expect(result.report).toContain(value);
+    expect(existsSync(plan)).toBe(false);
+    expect(existsSync(deployed)).toBe(false);
+  },
+);
+
+it('blocks a client on PROD even when the shared test API supports it', () => {
+  expect(client('test', 'PP', '0.2.0').status).toBe(0);
+  const result = client('prod', 'Front', '0.2.0');
+  expect(result.status).toBe(1);
+  expect(result.report).toContain('Front 0.2.0 requires directory.map');
+  expect(result.report).toContain('Front 0.1.0');
+  expect(result.report).toContain(state.prod.digest);
+  expect(result.report).not.toContain(state.test.digest);
+  expect(client('prod', 'Front', '0.1.0').status).toBe(0);
+});
+
+it.each([
+  ['pp', 'DEV', '0.2.0'],
+  ['test', 'Mobile', '0.1.0'],
+  ['prod', 'PP', '0.2.0'],
+  ['test', 'Admin', '9.9.9'],
+  ['test', 'DEV', '0.3.0', '--after-api'],
+  ['prod', 'Front', '0.1.0', '--after-api'],
+])('blocks unknown or unavailable releases %j', (...args) => {
+  expect(client(...args).status).toBe(1);
+});
+
+it.each([
+  { installedMobile: [] },
+  { installedMobile: ['0.1.0', '9.9.9'] },
+  { capabilities: null },
+  { version: 'v0.0.1' },
+])('blocks unknown or inconsistent inventory %p', (overrides) => {
+  baseline(overrides);
+  expect(run('plan')).toBe(1);
+  expect(client('test', 'DEV', '0.2.0').status).toBe(1);
+});
+
+it('checks older installed apps before migrations even when both sites work', () => {
+  scenario({ candidateCapabilities: ['directory', 'verifications'] });
+  expect(run('plan')).toBe(1);
+  expect(readFileSync(summary, 'utf8')).toContain(
+    'Mobile 0.0.9 requires account',
+  );
+  expect(existsSync(plan)).toBe(false);
+  expect(existsSync(deployed)).toBe(false);
+});
+
+it('checks the API candidate against PP independently of the DEV interface', () => {
+  baseline({
+    clients: { ...state.test.clients, PP: '0.2.0' },
+    simulation: {
+      ...state.test.simulation,
+      candidateCapabilities: ['directory', 'verifications', 'account'],
+    },
+  });
+  expect(run('plan')).toBe(1);
+  expect(readFileSync(summary, 'utf8')).toContain(
+    'Front PP 0.2.0 requires directory.map',
+  );
+});
+
+it('rechecks the candidate capabilities between plan and apply', () => {
+  expect(run('plan')).toBe(0);
+  scenario({ candidateCapabilities: state.test.capabilities });
+  expect(run('apply')).toBe(1);
+  expect(existsSync(deployed)).toBe(false);
+});
+
+it('allows different compatible versions on the two sites', () => {
+  baseline({ clients: { ...state.test.clients, PP: '0.2.0' } });
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(0);
+  expect(readFileSync(summary, 'utf8')).toContain('Front PP 0.2.0');
+});
+
+it('rejects a verified result from a previous or missing plan', () => {
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(0);
+  rmSync(plan);
+  expect(client('test', 'DEV', '0.3.0', '--after-api').status).toBe(1);
+  expect(run('plan', 'test-223-rc0', { GITHUB_RUN_NUMBER: '43' })).toBe(0);
+  const result = client('test', 'DEV', '0.3.0', '--after-api');
+  expect(result.status).toBe(1);
+  expect(result.report).toContain('matching this plan');
+});
+
+it('requires the new API to be verified before a dependent client', () => {
+  expect(client('test', 'DEV', '0.3.0').status).toBe(1);
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(0);
+  const result = client('test', 'DEV', '0.3.0', '--after-api');
+  expect(result.status).toBe(0);
+  for (const value of [
+    digest,
+    candidate,
+    'Front DEV 0.3.0',
+    'Admin 0.1.0',
+    'Front PP 0.1.0',
+  ])
+    expect(result.report).toContain(value);
+});
+
+it('rejects the new client after an unhealthy API switch', () => {
+  scenario({ health: { status: 'unavailable' } });
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(1);
+  expect(client('test', 'DEV', '0.3.0', '--after-api').status).toBe(1);
+});
+
+it('does not claim a version is served when client verification is unavailable', () => {
+  scenario({ clientServed: null });
+  const result = client('test', 'Admin', '0.2.0');
+  expect(result.status).toBe(1);
+  expect(result.report).toContain('Clients in service: unverified');
+});
+
+it('keeps the verified API, previous client and rollback references on partial failure', () => {
+  scenario({ clientServed: 'previous' });
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(0);
+  const result = client('test', 'DEV', '0.3.0', '--after-api');
+  expect(result.status).toBe(1);
+  for (const value of [
+    'Partial delivery',
+    'No automatic rollback',
+    state.test.digest,
+    digest,
+    candidate,
+    'Front DEV 0.1.0',
+  ])
+    expect(result.report).toContain(value);
+  expect(JSON.parse(readFileSync(deployed, 'utf8'))).toMatchObject({
+    verified: true,
+    image,
+  });
+});
+
 it('simulates DEV migrations before switching the API and verifies the result', () => {
   expect(run('plan')).toBe(0);
   expect(existsSync(deployed)).toBe(false);
@@ -287,10 +454,6 @@ it.each([{ lastRun: 43 }, { lastRun: 42 }, { lastRun: null }, { digest }])(
 it.each([
   [{ database: 'prod' }, 'DEV database'],
   [{ database: 'pp' }, 'DEV database'],
-  [
-    { supportedClients: { ...state.test.clients, PP: '0.3.0' } },
-    'Incompatible client: PP',
-  ],
   [{ migrations: 'failed' }, 'Migration failed'],
   [{ deployment: 'failed' }, 'Image deployment failed'],
 ] as const)('rejects %s before the API switch', (values, message) => {
