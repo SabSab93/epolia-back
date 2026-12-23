@@ -116,6 +116,8 @@ function example(t, repo = back, target = 'prod') {
     }
     assert.equal(method, 'GET');
     if (path === 'branches/main') return { commit: { sha: env.GITHUB_SHA } };
+    if (path === 'collaborators/visitor/permission')
+      return { permission: 'read' };
     if (path.includes('/permission')) return { permission: state.permission };
     if (path.startsWith('actions/workflows/')) {
       const workflow_runs = state.runs.filter((r) =>
@@ -174,6 +176,47 @@ function example(t, repo = back, target = 'prod') {
 }
 for (const repo of [back, front, admin]) {
   test(
+    repo + ' restores the last verified PROD delivery without a release PR',
+    async (t) => {
+      const { state, env, run, approve, deliver } = example(t, repo);
+      state.prs = [];
+      env.DELIVERY = '';
+      await run('plan');
+      const plan = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+      assert.match(plan, /Active: v0\.2\.0/);
+      assert.match(plan, /Restore: v0\.1\.0/);
+      assert.match(plan, /Review 5 commits/);
+      assert.match(plan, /Delivery `2\.1` · Direct Actions run/);
+      await assert.rejects(run('apply'), /approval/);
+      assert.doesNotMatch(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /receipt=/);
+      approve();
+      await run('apply');
+      assert.match(
+        readFileSync(env.GITHUB_OUTPUT, 'utf8'),
+        /receipt=v0\.1\.0 \/ sha256:1+/,
+      );
+      assert.equal(state.comments.length, 0);
+      deliver(3, 'v0.1.0', true);
+      await assert.rejects(run('plan'), /cannot be replayed/);
+    },
+  );
+  test(
+    repo + ' invalidates a direct plan after a new successful delivery',
+    async (t) => {
+      const { state, env, run, approve, deliver } = example(t, repo);
+      env.DELIVERY = '';
+      state.inventory.prod.capabilities.push(
+        'directory.map',
+        'verifications.renewals',
+      );
+      await run('plan');
+      approve();
+      deliver(3, 'v0.3.0');
+      await assert.rejects(run('apply'), /Plan changed/);
+      assert.doesNotMatch(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /receipt=/);
+    },
+  );
+  test(
     repo +
       ' keeps one link, invalidates the old plan and retires the restored PR',
     async (t) => {
@@ -184,6 +227,10 @@ for (const repo of [back, front, admin]) {
       assert.equal(state.comments[0].issue_url, '/issues/22');
       assert.match(state.comments[0].body, /2\.1/);
       await run('plan');
+      assert.match(
+        readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'),
+        /Release PR #22/,
+      );
       await assert.rejects(run('apply'), /approval/);
       deliver(3, 'v0.3.0');
       await run('refresh');
@@ -206,6 +253,64 @@ for (const repo of [back, front, admin]) {
     },
   );
 }
+test('direct PROD rollback retires the active PR shortcut without needing its ID', async (t) => {
+  const { state, env, run, approve } = example(t);
+  await run('refresh');
+  env.DELIVERY = '';
+  await run('plan');
+  approve();
+  await run('apply');
+  assert.doesNotMatch(state.comments[0].body, /https/);
+});
+test('a stale PR shortcut cannot fall back to a direct plan', async (t) => {
+  const { state, env, run, approve } = example(t);
+  await run('plan');
+  approve();
+  state.prs = [];
+  await assert.rejects(run('apply'), /active release PR/);
+  env.DELIVERY = '';
+  await assert.rejects(run('apply'), /Plan changed/);
+});
+test('direct PROD rollback works when GitHub PRs and comments are unavailable', async (t) => {
+  const { state, env, api, approve } = example(t);
+  env.DELIVERY = '';
+  env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+  const unavailable = (path, ...args) => {
+    if (path.startsWith('pulls?') || path.startsWith('issues/'))
+      throw new Error('Comments offline');
+    return api(path, ...args);
+  };
+  await rollback('plan', env, unavailable, state.inventory);
+  env.PLAN = readFileSync(env.GITHUB_OUTPUT, 'utf8').trim().split('plan=')[1];
+  approve();
+  await rollback('apply', env, unavailable, state.inventory);
+  const summary = readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /Could not retire/);
+  assert.match(summary, /Restored v0\.1\.0/);
+});
+test('direct PROD approval must come from an authorized reviewer of this environment', async (t) => {
+  const { state, env, run, approve } = example(t);
+  env.DELIVERY = '';
+  await run('plan');
+  approve();
+  state.approvals[0].environments[0].name = 'dev-simulation';
+  await assert.rejects(run('apply'), /Manual approval required/);
+  state.approvals[0].environments[0].name = 'prod-simulation';
+  state.approvals[0].user.login = 'visitor';
+  await assert.rejects(run('apply'), /Write access required/);
+});
+test('a direct plan requires two verified deliveries and a new manual run on main', async (t) => {
+  const { state, env, run } = example(t);
+  env.DELIVERY = '';
+  env.GITHUB_REF = 'refs/heads/feature';
+  await assert.rejects(run('plan'), /only on main/);
+  env.GITHUB_REF = 'refs/heads/main';
+  env.GITHUB_RUN_ATTEMPT = '2';
+  await assert.rejects(run('plan'), /new manual run/);
+  env.GITHUB_RUN_ATTEMPT = '1';
+  state.runs.shift();
+  await assert.rejects(run('plan'), /Two successful deliveries/);
+});
 for (const [repo, target] of [
   [back, 'test'],
   [front, 'dev'],
@@ -256,13 +361,17 @@ for (const [label, change] of Object.entries({
   clients: (s) => (s.inventory.prod.clients.Front = '0.3.0'),
   backup: (s) => (s.inventory.prod.simulation.backup = 'missing'),
 })) {
-  test('rechecks ' + label + ' after approval', async (t) => {
-    const { state, run, approve } = example(t);
-    await run('plan');
-    approve();
-    change(state);
-    await assert.rejects(run('apply'));
-  });
+  for (const source of ['PR', 'Actions']) {
+    test(source + ' rechecks ' + label + ' after approval', async (t) => {
+      const { state, env, run, approve } = example(t);
+      if (source === 'Actions') env.DELIVERY = '';
+      await run('plan');
+      approve();
+      change(state);
+      await assert.rejects(run('apply'));
+      assert.doesNotMatch(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /receipt=/);
+    });
+  }
 }
 test('allows the merged release tip on Back but keeps the Front head rule', async (t) => {
   for (const repo of [back, front]) {

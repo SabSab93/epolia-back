@@ -306,16 +306,18 @@ export async function rollback(step, env, api, inventory) {
     current && previous && !current.restored,
     'Two successful deliveries required. A restored release cannot be replayed.',
   );
-  assert(
-    !env.DELIVERY || env.DELIVERY === current.delivery,
-    'Obsolete delivery. Open the active release.',
-  );
-  const pr = prod ? await releasePR(current) : null;
-  if (prod)
+  // Direct Actions runs rely on the verified delivery history alone.
+  // A supplied shortcut must still match its delivery and active release PR.
+  let pr = null;
+  if (env.DELIVERY) {
+    assert(prod, 'Delivery ID is only for a PROD release PR');
     assert(
-      pr && env.DELIVERY === current.delivery,
-      'Use the active release PR and its delivery ID',
+      env.DELIVERY === current.delivery,
+      'Obsolete delivery. Start a new plan from Actions.',
     );
+    pr = await releasePR(current);
+    assert(pr, 'No matching active release PR. Start a new plan from Actions.');
+  }
   const test = prod ? 'prod' : 'test';
   const baseline = inventory[test];
   assert(
@@ -418,7 +420,11 @@ export async function rollback(step, env, api, inventory) {
         '- Simulated compatibility: ' + clients.join(', '),
         '- No deployment, database write or reverse migration.',
         prod
-          ? 'Review this plan before approving Execute Apply.'
+          ? 'Delivery `' +
+            current.delivery +
+            '` · ' +
+            (pr ? 'Release PR #' + pr : 'Direct Actions run') +
+            '. Review this plan before approving Execute Apply.'
           : env.CONFIRM
             ? 'Confirmation accepted. Execute Apply will simulate the rollback.'
             : 'Use Run workflow on main with the same account, target and confirmation code `' +
@@ -434,7 +440,14 @@ export async function rollback(step, env, api, inventory) {
     const reviews = await approvals();
     assert(reviews.length === 1, 'Manual approval required');
     await authorize(reviews[0].user.login);
-    await synchronize(null);
+    // The recorded restore blocks replay even if GitHub comments are unavailable.
+    try {
+      await synchronize(null);
+    } catch {
+      summary(
+        'Could not retire the PR shortcut. Check the release comments.\n',
+      );
+    }
   } else assert(env.CONFIRM === key, 'Manual confirmation required');
   output(
     'receipt',
