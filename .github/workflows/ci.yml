@@ -101,6 +101,13 @@ jobs:
         run: npm run prisma:generate
       - name: Validate catalog
         run: npm run catalog:check
+      - name: Check DEV migration targets and schema isolation
+        env:
+          DEPLOY_ENV: dev
+          DEV_DATABASE_TARGET: local:5432/epolia_catalog_test
+        run: |
+          node_modules/.bin/ts-node prisma/check-dev-database.ts
+          bash tests/integration/dev-migrations.sh
       - name: Apply initial migration and historical fixture
         run: |
           psql -v ON_ERROR_STOP=1 -f prisma/migrations/20261004120000_init_final_mld/migration.sql

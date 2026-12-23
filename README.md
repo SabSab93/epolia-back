@@ -72,6 +72,23 @@ Les routes utilisent le préfixe `/api`. L'authentification locale, les profils 
 
 Swagger regroupe les contrats des routes et les exemples d’appels.
 
+### Vérifier l’API commune à DEV et PP
+
+Depuis le Back après `npm ci`, lancer le contrôle DEV. Pour la préproduction, utiliser l’origine HTTPS exacte du site approuvé dans `PP_ORIGIN`, sans chemin ni barre oblique finale.
+
+```sh
+node_modules/.bin/ts-node tests/smoke/shared-api.ts dev
+node_modules/.bin/ts-node tests/smoke/shared-api.ts pp "$PP_ORIGIN"
+```
+
+Le contrôle interroge uniquement l’API DEV de [Front #86](https://github.com/SabSab93/epolia-front/issues/86), sans cookie, clé ni redirection. Il vérifie la santé, les réponses CORS et la lecture du catalogue. Le mode DEV laisse la PP non vérifiée. Le mode PP exige une origine distincte et compare les identifiants des domaines pour les deux origines. L’adresse PP sert uniquement d’en-tête `Origin`.
+
+La [recette partagée](https://github.com/SabSab93/epolia-back/issues/220) reste soumise à trois vérifications complémentaires.
+
+- Depuis chaque site, confirmer dans le navigateur la destination réelle des requêtes. Autoriser les origines exactes du Front. Le navigateur Admin doit passer par le [serveur Admin](https://github.com/SabSab93/epolia/issues/24), qui appellera [l’API métier](https://github.com/SabSab93/epolia-back/issues/229). Aucun accès PostgreSQL depuis un navigateur.
+- Vérifier séparément la [cible PostgreSQL DEV](https://github.com/SabSab93/epolia-back/issues/219) côté serveur. Deux catalogues identiques ne prouvent pas l’identité de la base. Pour les essais manuels simultanés, réserver des comptes de test distincts sur cette base persistante. Garder les tests automatisés qui écrivent sur une base isolée.
+- Relever côté hébergeur l’[identifiant de l’image](https://github.com/SabSab93/epolia-back/issues/222) avant et après la recette. Une livraison PP ne crée ni serveur ni base, ne redéploie pas l’API et ne lance aucune migration ou remise à zéro. Si l’image change en DEV, recommencer la recette PP. Si une preuve manque, laisser ce point en attente.
+
 ### Récupération du mot de passe
 
 Configurer `PASSWORD_RESET_ORIGIN` avec l’origine publique du front, en HTTPS en production. En local, la valeur par défaut est `http://localhost:5173`. Prévoir le routage web de `/nouveau-mot-de-passe` vers l’application. Configurer `RESEND_API_KEY` et `EMAIL_FROM` et désactiver le suivi des clics sur les e-mails de récupération. Ne jamais journaliser le corps des requêtes ni les liens.
