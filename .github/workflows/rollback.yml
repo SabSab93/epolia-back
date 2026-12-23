@@ -1,9 +1,11 @@
 name: Rollback
-run-name: Rollback / ${{ inputs.target || 'prod' }} / ${{ github.event_name != 'workflow_dispatch' && 'refresh' || (inputs.target == 'prod' || inputs.confirmation) && 'apply' || 'plan' }}
+run-name: >-
+  ${{ github.event_name != 'workflow_dispatch' && 'Update rollback link' ||
+      format('Rollback / {0} / {1}', inputs.target, (inputs.target == 'prod' || inputs.confirmation) && 'apply' || 'plan') }}
 
 on:
   workflow_run:
-    workflows: ['API release (simulation)', 'Release PR']
+    workflows: ['Deployment', 'Release PR Automation']
     types: [completed]
   workflow_dispatch:
     inputs:

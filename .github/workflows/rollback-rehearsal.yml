@@ -1,5 +1,5 @@
-name: Rollback rehearsal
-run-name: Rehearsal only / v0.2.0 to v0.1.0
+name: Rollback Test
+run-name: Rollback Test / v0.2.0 to v0.1.0
 
 on:
   pull_request:

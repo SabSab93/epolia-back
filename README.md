@@ -170,7 +170,7 @@ npm run build
 
 ## CI GitHub Actions
 
-Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrôles habituels](.github/workflows/ci.yml) des dépendances, du code, de la compilation et des intégrations PostgreSQL et ClamAV.
+Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrôles de Quality Check](.github/workflows/ci.yml) des dépendances, du code, de la compilation et des intégrations PostgreSQL et ClamAV.
 
 ### Tags et image Docker du Back
 
@@ -194,7 +194,7 @@ Le résumé GitHub Actions associe le tag, le commit et la référence immuable 
 
 ### Simuler la livraison de l’API
 
-Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **API release (simulation)**, la même exécution contrôle le tag, lance **Tests / quality**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
+Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **Deployment**, la même exécution contrôle le tag, lance **Tests / quality**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
 
 - Un tag de test ou une version candidate lance Apply automatiquement sur la cible DEV.
 - Un tag stable prépare le plan PROD sans ressaisie. Examiner les versions, les clients, les migrations, la sauvegarde requise et la version de repli avant de confirmer. Le contrôle relit l’image, le plan et les droits. Aucune sauvegarde ni migration réelle.
@@ -247,7 +247,7 @@ Pour la recette réelle, il reste à relever la version, le commit et l’identi
 
 ### Répéter un retour arrière ciblé
 
-Pour tester avec deux versions fictives, lancer [Rollback rehearsal](https://github.com/SabSab93/epolia-back/actions/workflows/rollback-rehearsal.yml) sur `main`. Vérifier `v0.2.0` → `v0.1.0` dans le plan, puis confirmer dans **Review deployments → prod-simulation**. La répétition utilise le moteur de rollback sans créer de tag ni enregistrer de livraison.
+Pour tester avec deux versions fictives, lancer [Rollback Test](https://github.com/SabSab93/epolia-back/actions/workflows/rollback-rehearsal.yml) sur `main`. Vérifier `v0.2.0` → `v0.1.0` dans le plan, puis confirmer dans **Review deployments → prod-simulation**. La répétition utilise le moteur de rollback sans créer de tag ni enregistrer de livraison.
 
 Pour la simulation PROD, ouvrir **Actions → Rollback** avec ou sans PR. Si vous utilisez le raccourci de la PR de release active, copier d’abord l’identifiant de livraison du commentaire **Rollback**. Dans **Run workflow**, choisir `main` et `prod`, laisser **Confirmation** vide et remplir **Delivery ID** uniquement avec l’identifiant copié depuis la PR. En accès direct, laisser les deux champs vides. Vérifier les deux dernières versions validées, les changements et les clients dans **Execute Plan** avant d’approuver dans **Review deployments**. Un ancien identifiant est refusé. Voir le [guide des incidents](https://github.com/SabSab93/epolia/blob/main/DEPLOIEMENTS.md#préparer-le-rollback).
 
