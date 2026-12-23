@@ -1,0 +1,32 @@
+{
+  "before": {
+    "version": "v0.0.1-rc0",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "lastRun": 0
+  },
+  "after": {
+    "version": "v0.0.1-rc0",
+    "commit": "30110048429bc82e476a7d7bb6a62ba7cd33036d",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "lastRun": 0
+  },
+  "Front": {
+    "version": "0.2.0",
+    "account": {
+      "id": "pp-customer",
+      "roles": ["CUSTOMER"],
+      "emailVerified": true
+    },
+    "directory": { "items": [], "nextCursor": null }
+  },
+  "Admin": {
+    "version": "0.2.0",
+    "account": {
+      "id": "pp-reviewer",
+      "roles": ["ADMIN"],
+      "emailVerified": true
+    },
+    "verifications": { "items": [], "nextCursor": null }
+  }
+}
