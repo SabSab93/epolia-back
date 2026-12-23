@@ -1,0 +1,126 @@
+name: Rollback
+run-name: Rollback / ${{ inputs.target || 'prod' }} / ${{ github.event_name != 'workflow_dispatch' && 'refresh' || (inputs.target == 'prod' || inputs.confirmation) && 'apply' || 'plan' }}
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, closed, converted_to_draft, ready_for_review, edited]
+  workflow_run:
+    workflows: ['API release (simulation)']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: API target — test is shared by DEV and PP
+        required: true
+        type: choice
+        options: [test, prod]
+      delivery:
+        description: Delivery ID from the active release PR (PROD only)
+        type: string
+      confirmation:
+        description: Confirmation for test only — leave empty for Plan, then enter the code to confirm
+        type: string
+
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+      target:
+        type: string
+      delivery:
+        type: string
+      confirmation:
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  refresh:
+    if: (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/v')) || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') && !contains(github.event.workflow_run.head_branch, '-'))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.repository == 'SabSab93/epolia-back' && 'api-simulation-prod' || github.repository == 'SabSab93/epolia-front' && 'web-release-prod' || 'dry-run-prod' }}
+      queue: max
+    steps:
+      # Only the trusted base revision or a pinned reusable workflow. Never check out PR code.
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SabSab93/epolia-back
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Update the active release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: prod
+        run: node scripts/release-rollback.mjs refresh
+
+  plan:
+    name: Execute Plan
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo 'Use Run workflow and select main.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - *checkout
+      - &web
+        name: Read the Front checks from the validated main revision
+        if: github.repository == 'SabSab93/epolia-front' && inputs.target != 'prod'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: web
+          persist-credentials: false
+      - &probe
+        name: Recheck the public directory and CORS without credentials
+        if: github.repository == 'SabSab93/epolia-front' && inputs.target != 'prod'
+        env:
+          TARGET: ${{ inputs.target }}
+        run: node --input-type=module -e "import { checkApi } from './web/scripts/check-web-api.mjs'; await checkApi(process.env.TARGET)"
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          DELIVERY: ${{ inputs.delivery }}
+          CONFIRM: ${{ inputs.confirmation }}
+        run: node scripts/release-rollback.mjs plan
+
+  apply:
+    name: Execute Apply
+    needs: plan
+    if: inputs.target == 'prod' || inputs.confirmation != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.target == 'test' && 'dev-simulation' || format('{0}-simulation', inputs.target) }}
+      deployment: false
+    concurrency:
+      group: ${{ github.repository == 'SabSab93/epolia-back' && format('api-simulation-{0}', inputs.target) || github.repository == 'SabSab93/epolia-front' && format('web-release-{0}', inputs.target) || format('dry-run-{0}', inputs.target) }}
+      queue: max
+    steps:
+      - *checkout
+      - *web
+      - *probe
+      - id: rollback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          DELIVERY: ${{ inputs.delivery }}
+          CONFIRM: ${{ inputs.confirmation }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: node scripts/release-rollback.mjs apply
+      - name: Restored ${{ steps.rollback.outputs.receipt }}
+        run: echo "Record the completed simulation for the next plan."

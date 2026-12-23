@@ -132,9 +132,16 @@ jobs:
     steps:
       - *checkout
       - *registry
-      - name: Recheck the plan and simulate Apply
+      - id: receipt
+        name: Recheck the plan and simulate Apply
         env:
           GH_TOKEN: ${{ github.token }}
           PRIOR_APPROVALS: ${{ needs.plan.outputs.approvals }}
           APPROVED_PLAN: ${{ needs.plan.outputs.plan }}
-        run: node scripts/api-deployment-plan.mjs apply
+          TARGET: ${{ needs.identify.outputs.target }}
+        run: |
+          node scripts/api-deployment-plan.mjs apply
+          jq -er --arg target "$TARGET" '"contract=" + (.[$target].simulation.candidateCapabilities | join(","))' tests/ci/fixtures/api-deployments.json >> "$GITHUB_OUTPUT"
+
+      - name: Delivered ${{ github.ref_name }} / ${{ needs.image.outputs.image }} / ${{ steps.receipt.outputs.contract }}
+        run: echo "Record the verified build for a manual rollback rehearsal."

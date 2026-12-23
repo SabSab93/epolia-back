@@ -55,6 +55,9 @@ jobs:
       - name: Test
         run: npm run test
 
+      - name: Check release PR rollback simulations
+        run: node --test tests/ci/release-rollback.test.mjs
+
       - name: Build
         run: npm run build
 
