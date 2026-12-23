@@ -294,21 +294,28 @@ test('stale confirmation never supplies a replacement code', async (t) => {
   await assert.rejects(run('plan'), /without a code/);
   assert.throws(() => readFileSync(env.GITHUB_OUTPUT), /ENOENT/);
 });
-test('a later release PR can expose and retire a link using trusted main', async (t) => {
+test('PR events cannot edit the rollback link directly', async (t) => {
   const { state, env, api } = example(t);
+  for (const event of ['pull_request', 'pull_request_target']) {
+    env.GITHUB_EVENT_NAME = event;
+    await assert.rejects(
+      rollback('refresh', env, api, state.inventory),
+      /Unexpected refresh/,
+    );
+  }
+  assert.equal(state.comments.length, 0);
+});
+test('a later release PR can expose and retire a link using trusted main', async (t) => {
+  const { state, run } = example(t);
   const pr = state.prs[1];
   pr.draft = true;
-  const refresh = async () => {
-    env.GITHUB_EVENT_NAME = 'pull_request_target';
-    await rollback('refresh', env, api, state.inventory);
-  };
-  await refresh();
+  await run('refresh');
   assert.equal(state.comments.length, 0);
   pr.draft = false;
-  await refresh();
+  await run('refresh');
   assert.match(state.comments[0].body, /Rollback/);
   pr.state = 'closed';
-  await refresh();
+  await run('refresh');
   assert.doesNotMatch(state.comments[0].body, /https/);
 });
 test('a rejected tag with two failed attempts does not hide valid deliveries', async (t) => {

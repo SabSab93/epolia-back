@@ -1,0 +1,14 @@
+name: Release PR
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, closed, converted_to_draft, ready_for_review, edited]
+
+# Notify Rollback on main without checking out PR code or granting write access.
+permissions: {}
+jobs:
+  notify:
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/v')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Release PR changed. Rollback will verify the active delivery on main."
