@@ -71,6 +71,7 @@
     "costInCents": 0,
     "reviewedMigrations": {},
     "simulation": {
+      "backup": "ready",
       "candidateCapabilities": [
         "account",
         "directory",

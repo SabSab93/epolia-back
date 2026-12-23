@@ -11,7 +11,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const cwd = mkdtempSync(join(tmpdir(), 'epolia-plan-'));
-const env = { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: '1' };
+const env = {
+  PATH: cwd + ':' + process.env.PATH,
+  HOME: cwd,
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+const output = join(cwd, 'output');
 const fixture = 'tests/ci/fixtures/api-deployments.json';
 const script = resolve('scripts/api-deployment-plan.mjs');
 const state = JSON.parse(readFileSync(fixture, 'utf8'));
@@ -22,6 +27,8 @@ const digest = 'sha256:' + 'c'.repeat(64);
 const image = 'ghcr.io/sabsab93/epolia-back@' + digest;
 const initial = '20260101000000_init';
 const next = '20260202000000_next';
+const ownerId = 167293193;
+const partnerId = 119158464;
 let current: string;
 let candidate: string;
 let changed: string;
@@ -57,11 +64,46 @@ beforeAll(() => {
     candidate + ':prisma/migrations/' + next + '/migration.sql',
   );
   changed = migration(initial, 'DROP TABLE example;');
+  git('checkout', '-q', '--detach', candidate);
   git('update-ref', 'refs/remotes/origin/main', candidate);
   git('update-ref', 'refs/remotes/origin/feature', changed);
   for (const tag of ['test-photo', 'test-223-rc0', 'v2.3.4-rc1', 'v2.3.4'])
     git('tag', tag, candidate);
   git('tag', 'test-223-rc1', changed);
+  // Only the GitHub and registry reads used by the manual rehearsal exist here.
+  writeFileSync(
+    join(cwd, 'gh'),
+    `#!/bin/bash
+set -eu
+case "$2" in
+  */branches/main) echo '{"protected":true,"commit":{"sha":"'"$MAIN_SHA"'"}}' ;;
+  */environments/prod-simulation) cat policy.json ;;
+  */collaborators/owner/permission) echo '{"permission":"admin"}' ;;
+  */collaborators/partner/permission) echo '{"permission":"'"$PARTNER_ACCESS"'"}' ;;
+  */actions/runs/400/approvals) cat approvals.json ;;
+  *) exit 2 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(cwd, 'docker'),
+    `#!/bin/bash
+set -eu
+echo "$*" >> calls
+[[ "$1 $2 $3" == "buildx imagetools inspect" ]] || exit 2
+case "$6" in
+  "ghcr.io/sabsab93/epolia-back:sha-$TESTED_COMMIT") echo '{"digest":"'"$REGISTRY_DIGEST"'"}' ;;
+  "ghcr.io/sabsab93/epolia-back:v2.3.4") echo '{"digest":"'"$TAG_DIGEST"'"}' ;;
+  "ghcr.io/sabsab93/epolia-back@$REGISTRY_DIGEST")
+    echo '{"os":"linux","architecture":"amd64","config":{"Labels":{
+    "org.opencontainers.image.source":"https://github.com/SabSab93/epolia-back",
+    "org.opencontainers.image.revision":"'"$REVISION"'"}}}' ;;
+  *) exit 2 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
   for (const entry of [state.test, state.prod]) {
     entry.commit = current;
     entry.reviewedMigrations = { [next]: review };
@@ -79,6 +121,26 @@ beforeEach(() => {
   rmSync(plan, { force: true });
   rmSync(deployed, { force: true });
   writeFileSync(summary, '');
+  writeFileSync(output, '');
+  writeFileSync(join(cwd, 'calls'), '');
+  writeFileSync(join(cwd, 'approvals.json'), '[]');
+  writeFileSync(
+    join(cwd, 'policy.json'),
+    JSON.stringify({
+      name: 'prod-simulation',
+      id: 8,
+      protection_rules: [
+        {
+          type: 'required_reviewers',
+          prevent_self_review: false,
+          reviewers: [
+            { type: 'User', reviewer: { id: ownerId, login: 'owner' } },
+            { type: 'User', reviewer: { id: partnerId, login: 'partner' } },
+          ],
+        },
+      ],
+    }),
+  );
   baseline();
 });
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
@@ -106,6 +168,18 @@ function run(
       GITHUB_REF: manual ? 'refs/heads/main' : ref,
       GITHUB_SHA: commit,
       GITHUB_REPOSITORY: 'SabSab93/epolia-back',
+      GITHUB_SERVER_URL: 'https://github.com',
+      GITHUB_OUTPUT: output,
+      GITHUB_RUN_ID: '400',
+      GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_ACTOR: 'owner',
+      GITHUB_ACTOR_ID: String(ownerId),
+      GITHUB_REF_PROTECTED: 'true',
+      MAIN_SHA: candidate,
+      PARTNER_ACCESS: 'write',
+      REGISTRY_DIGEST: digest,
+      TAG_DIGEST: digest,
+      REVISION: candidate,
       RUNNER_TEMP: cwd,
       GITHUB_RUN_NUMBER: '42',
       GITHUB_STEP_SUMMARY: summary,
@@ -147,7 +221,7 @@ it.each(['test-photo', 'test-223-rc0', 'v2.3.4-rc1'])(
   },
 );
 
-it('allows a stable plan only on manual dispatch from main, never production apply', () => {
+it('allows a stable plan only on manual dispatch from main and waits for approval', () => {
   expect(run('plan', 'v2.3.4')).toBe(1);
   expect(run('plan', 'test-photo', {}, true)).toBe(1);
   expect(run('plan', 'v2.3.4-rc1', {}, true)).toBe(1);
@@ -156,6 +230,140 @@ it('allows a stable plan only on manual dispatch from main, never production app
   ).toBe(1);
   expect(run('plan', 'v2.3.4', {}, true)).toBe(0);
   expect(run('apply', 'v2.3.4', {}, true)).toBe(1);
+});
+
+function prodPlan(overrides = {}) {
+  expect(run('plan', 'v2.3.4', overrides, true)).toBe(0);
+  const result = readFileSync(output, 'utf8').trim();
+  expect(result).toMatch(/^plan=[a-f0-9]{64}$/);
+  return result.slice(5);
+}
+
+function confirm(
+  id = partnerId,
+  login = 'partner',
+  state = 'approved',
+  environment = 8,
+) {
+  writeFileSync(
+    join(cwd, 'approvals.json'),
+    JSON.stringify([
+      { state, user: { id, login }, environments: [{ id: environment }] },
+    ]),
+  );
+}
+
+it.each([
+  [ownerId, 'owner'],
+  [partnerId, 'partner'],
+] as const)(
+  'allows %s to confirm only the inspected simulation, including self-review',
+  (id, login) => {
+    const approved = prodPlan();
+    confirm(id, login);
+    expect(run('apply', 'v2.3.4', { APPROVED_PLAN: approved }, true)).toBe(0);
+    const report = readFileSync(summary, 'utf8');
+    for (const value of [
+      'Execute Plan',
+      'Execute Apply',
+      'backup',
+      'Rollback',
+      image,
+      state.prod.digest,
+      'No backup, migration or deployment performed',
+    ])
+      expect(report).toContain(value);
+    expect(existsSync(deployed)).toBe(false);
+    expect(existsSync(plan)).toBe(false);
+    const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split('\n');
+    expect(calls).toHaveLength(6);
+    expect(
+      calls.every((line) => line.startsWith('buildx imagetools inspect ')),
+    ).toBe(true);
+  },
+);
+
+it('plans from main for a distinct release tip and blocks a moved release', () => {
+  const release = 'refs/remotes/origin/release/v2.3.4';
+  git('checkout', '-q', '--detach', current);
+  git('update-ref', 'refs/remotes/origin/main', current);
+  git('update-ref', release, candidate);
+  try {
+    const workflow = {
+      GITHUB_SHA: current,
+      MAIN_SHA: current,
+      GITHUB_ACTOR: 'partner',
+      GITHUB_ACTOR_ID: String(partnerId),
+    };
+    const options = { ...workflow, APPROVED_PLAN: prodPlan(workflow) };
+    confirm(ownerId, 'owner');
+    expect(run('apply', 'v2.3.4', options, true)).toBe(0);
+    git('update-ref', release, changed);
+    expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  } finally {
+    git('checkout', '-q', '--detach', candidate);
+    git('update-ref', 'refs/remotes/origin/main', candidate);
+    git('update-ref', '-d', release);
+  }
+});
+
+it.each([
+  { GITHUB_ACTOR_ID: '3' },
+  { GITHUB_REF_PROTECTED: 'false' },
+  { GITHUB_RUN_ATTEMPT: '2' },
+  { MAIN_SHA: 'stale' },
+  { TAG_DIGEST: '' },
+  { TAG_DIGEST: 'sha256:' + 'f'.repeat(64) },
+  { REVISION: 'private-marker' },
+])('refuses unsafe manual inputs %p', (overrides) => {
+  expect(run('plan', 'v2.3.4', overrides, true)).toBe(1);
+  expect(readFileSync(output, 'utf8')).toBe('');
+});
+
+it('rejects missing, rejected, unrelated or revoked approvals', () => {
+  const options = { APPROVED_PLAN: prodPlan() };
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  confirm(partnerId, 'partner', 'rejected');
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  confirm(partnerId, 'partner', 'approved', 99);
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  confirm(3, 'other');
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  confirm();
+  expect(
+    run('apply', 'v2.3.4', { ...options, PARTNER_ACCESS: 'read' }, true),
+  ).toBe(1);
+  const policyFile = join(cwd, 'policy.json');
+  const policy = JSON.parse(readFileSync(policyFile, 'utf8'));
+  policy.protection_rules[0].reviewers.push({
+    type: 'User',
+    reviewer: { id: 3, login: 'other' },
+  });
+  writeFileSync(policyFile, JSON.stringify(policy));
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  writeFileSync(policyFile, '{"protection_rules":[]}');
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+});
+
+it('rejects a changed plan, backup or verified image after approval', () => {
+  const options = { APPROVED_PLAN: prodPlan() };
+  confirm();
+  expect(run('apply', 'v2.3.4', { APPROVED_PLAN: 'wrong' }, true)).toBe(1);
+  const other = 'sha256:' + 'e'.repeat(64);
+  expect(
+    run(
+      'apply',
+      'v2.3.4',
+      { ...options, REGISTRY_DIGEST: other, TAG_DIGEST: other },
+      true,
+    ),
+  ).toBe(1);
+  const inventory = JSON.parse(readFileSync(join(cwd, fixture), 'utf8'));
+  inventory.prod.simulation.backup = 'unavailable';
+  writeFileSync(join(cwd, fixture), JSON.stringify(inventory));
+  expect(run('apply', 'v2.3.4', options, true)).toBe(1);
+  expect(run('plan', 'v2.3.4', {}, true)).toBe(1);
+  expect(readFileSync(summary, 'utf8')).not.toContain('Simulation complete');
 });
 
 it.each([

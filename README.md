@@ -165,7 +165,17 @@ Le résumé GitHub Actions associe le tag, le commit et la référence immuable 
 Dans **Actions → Publish tagged API images and simulate deployment**, ouvrir le résumé de l’exécution.
 
 - Avec un tag de test ou une version candidate, la CI vérifie le commit puis publie ou réutilise réellement son image GHCR. **Execute Plan** affiche les changements prévus. **Execute Apply** relit les références et compare le plan complet. Tout écart impose de refaire le plan.
-- Un tag stable prépare uniquement l’image. Pour simuler le plan PROD, choisir **Run workflow** depuis `main`, saisir le tag stable et copier uniquement `sha256:…` depuis le résumé de l’image. Cette simulation vérifie le format du digest. Le contrôle dans le registre et la confirmation de la livraison PROD relèvent de [Back #227](https://github.com/SabSab93/epolia-back/issues/227).
+- Un tag stable prépare uniquement l’image. Il ne lance jamais la simulation PROD.
+
+#### Répéter une livraison PROD
+
+Le bouton [Run workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) sera disponible après intégration du workflow dans `main`. Il faut un tag stable existant et son image publiée.
+
+1. Depuis la branche protégée `main`, saisir uniquement le tag, par exemple `v2.3.4`. Il doit pointer sur le dernier commit de `main` ou de `release/v2.3.4`. Aucun essai DEV ou PP préalable n’est requis.
+2. Lire **Execute Plan**. Vérifier la version demandée, les clients compatibles, les migrations, la sauvegarde requise et la version de repli. La lecture de l’image dans GHCR est réelle. La base et le serveur PROD sont fictifs.
+3. Sabrina ou Mélissa, y compris celle qui a lancé le test, peut [confirmer dans GitHub](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments) via **Review deployments** → **prod-simulation** → **Approve and deploy**, ou refuser. Malgré le nom du bouton, **Execute Apply** vérifie seulement les droits, l’image et le plan. Il ne crée aucune sauvegarde, ne migre aucune base et ne déploie rien.
+
+En cas de refus, de changement ou d’erreur, corriger la cause et repartir de **Run workflow**. Une relance de l’ancienne exécution ne peut pas réutiliser son approbation.
 
 Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
 
