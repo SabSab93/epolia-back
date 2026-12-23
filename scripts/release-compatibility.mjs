@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { identifyTag } from './resolve-release-tag.mjs';
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -52,4 +53,24 @@ export function checkClients(target, current, requirements, capabilities) {
     ...webClients(target).map((name) => check(name, current.clients?.[name])),
     ...installedMobile.map((release) => check('Mobile', release)),
   ];
+}
+
+export function checkRead(client, sample) {
+  const front = client === 'Front';
+  const { account } = sample;
+  assert(
+    account?.id === (front ? 'pp-customer' : 'pp-reviewer') &&
+      account.emailVerified === true &&
+      isDeepStrictEqual(account.roles, [front ? 'CUSTOMER' : 'ADMIN']),
+    'Invalid PP test account',
+  );
+  // The fictitious Admin server reads the review queue on behalf of its client.
+  const page = front ? sample.directory : sample.verifications;
+  assert(
+    Array.isArray(page?.items) &&
+      page.items.length === 0 &&
+      page.nextCursor === null,
+    'Unexpected response for the empty test page',
+  );
+  return front ? 'directory' : 'verifications via Admin server';
 }
