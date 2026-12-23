@@ -5,12 +5,20 @@ import { fileURLToPath } from 'node:url';
 
 const number = '(?:0|[1-9][0-9]*)';
 const version = `v${number}\\.${number}\\.${number}`;
-const featureTag = new RegExp(`^test-([1-9][0-9]*)-rc(${number})$`);
+const numberedFeature = new RegExp(`^test-([1-9][0-9]*)-rc(${number})$`);
 const versionTag = new RegExp(`^(${version})(?:-rc(${number}))?$`);
 
-function identify(tag) {
-  const feature = featureTag.exec(tag);
-  if (feature) return { target: 'test', issue: feature[1], rc: feature[2] };
+export function identifyTag(tag) {
+  // A Git tag must also fit in a single container image tag.
+  assert(
+    typeof tag === 'string' && tag.length <= 128 && !/\s/.test(tag),
+    'Invalid release tag',
+  );
+  if (/^test-[a-z0-9][a-z0-9._-]*$/.test(tag)) {
+    const feature = numberedFeature.exec(tag);
+    if (feature) return { target: 'test', issue: feature[1], rc: feature[2] };
+    return { target: 'test' };
+  }
   const match = versionTag.exec(tag);
   assert(match, 'Invalid release tag');
   const [, version, rc] = match;
@@ -62,8 +70,7 @@ export function resolveRelease() {
     );
   }
   const tag = manual ? event.inputs.tag : GITHUB_REF.slice('refs/tags/'.length);
-  assert(typeof tag === 'string' && !/\s/.test(tag), 'Invalid release tag');
-  const release = identify(tag);
+  const release = identifyTag(tag);
   assert(!manual || release.target === 'prod', 'A stable tag is required');
   // An annotated tag has its own object ID. Always report the underlying commit.
   const object = git('show-ref', '--hash', '--verify', `refs/tags/${tag}`);
@@ -94,6 +101,10 @@ export function resolveRelease() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === '--check-name') {
+    identifyTag(process.argv[3]);
+    process.exit(0);
+  }
   const { tag, ...release } = resolveRelease();
   const outputs = Object.entries(release)
     .map(([key, value]) => `${key}=${value}\n`)

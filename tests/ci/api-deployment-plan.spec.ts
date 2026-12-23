@@ -17,6 +17,7 @@ const script = resolve('scripts/api-deployment-plan.mjs');
 const state = JSON.parse(readFileSync(fixture, 'utf8'));
 const summary = join(cwd, 'summary');
 const plan = join(cwd, 'api-deployment-plan.json');
+const deployed = join(cwd, 'api-dev-result.json');
 const digest = 'sha256:' + 'c'.repeat(64);
 const image = 'ghcr.io/sabsab93/epolia-back@' + digest;
 const initial = '20260101000000_init';
@@ -58,7 +59,7 @@ beforeAll(() => {
   changed = migration(initial, 'DROP TABLE example;');
   git('update-ref', 'refs/remotes/origin/main', candidate);
   git('update-ref', 'refs/remotes/origin/feature', changed);
-  for (const tag of ['test-223-rc0', 'v2.3.4-rc1', 'v2.3.4'])
+  for (const tag of ['test-photo', 'test-223-rc0', 'v2.3.4-rc1', 'v2.3.4'])
     git('tag', tag, candidate);
   git('tag', 'test-223-rc1', changed);
   for (const entry of [state.test, state.prod]) {
@@ -76,6 +77,7 @@ function baseline(overrides = {}) {
 
 beforeEach(() => {
   rmSync(plan, { force: true });
+  rmSync(deployed, { force: true });
   writeFileSync(summary, '');
   baseline();
 });
@@ -105,6 +107,7 @@ function run(
       GITHUB_SHA: commit,
       GITHUB_REPOSITORY: 'SabSab93/epolia-back',
       RUNNER_TEMP: cwd,
+      GITHUB_RUN_NUMBER: '42',
       GITHUB_STEP_SUMMARY: summary,
       TESTED_COMMIT: commit,
       CHECKS: 'success',
@@ -119,7 +122,7 @@ function run(
   return result.status;
 }
 
-it.each(['test-223-rc0', 'v2.3.4-rc1'])(
+it.each(['test-photo', 'test-223-rc0', 'v2.3.4-rc1'])(
   'rehearses %s on the single test API',
   (tag) => {
     expect(run('plan', tag)).toBe(0);
@@ -146,6 +149,7 @@ it.each(['test-223-rc0', 'v2.3.4-rc1'])(
 
 it('allows a stable plan only on manual dispatch from main, never production apply', () => {
   expect(run('plan', 'v2.3.4')).toBe(1);
+  expect(run('plan', 'test-photo', {}, true)).toBe(1);
   expect(run('plan', 'v2.3.4-rc1', {}, true)).toBe(1);
   expect(
     run('plan', 'v2.3.4', { GITHUB_REF: 'refs/heads/feature' }, true),
@@ -229,3 +233,131 @@ it('stops if the release branch moved after the plan', () => {
     git('update-ref', 'refs/remotes/origin/main', candidate);
   }
 });
+
+function scenario(values: Record<string, unknown>) {
+  baseline({ simulation: { ...state.test.simulation, ...values } });
+}
+
+it('simulates DEV migrations before switching the API and verifies the result', () => {
+  expect(run('plan')).toBe(0);
+  expect(existsSync(deployed)).toBe(false);
+  expect(run('apply')).toBe(0);
+  expect(run('apply')).toBe(0);
+  const output = readFileSync(summary, 'utf8');
+  expect(output.match(/Simulated migration/g)).toHaveLength(1);
+  expect(output.match(/Simulated API deployment/g)).toHaveLength(1);
+  expect(output.indexOf('Simulated migration')).toBeLessThan(
+    output.indexOf('Simulated API deployment'),
+  );
+  expect(output.match(/GET \/api\/auth\/me passed/g)).toHaveLength(2);
+  expect(JSON.parse(readFileSync(deployed, 'utf8'))).toMatchObject({
+    commit: candidate,
+    image,
+    runNumber: 42,
+  });
+});
+
+it('checks an image already in DEV without a second deployment', () => {
+  baseline({
+    version: 'test-connexion-rc2',
+    commit: candidate,
+    digest,
+    lastRun: 42,
+  });
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(0);
+  expect(existsSync(deployed)).toBe(false);
+  const output = readFileSync(summary, 'utf8');
+  expect(output).toContain('GET /api/health passed');
+  expect(output).toContain('GET /api/auth/me passed');
+  expect(output).not.toContain('Simulated API deployment');
+});
+
+it.each([{ lastRun: 43 }, { lastRun: 42 }, { lastRun: null }, { digest }])(
+  'prevents stale or conflicting releases %p',
+  (values) => {
+    baseline(values);
+    expect(run('plan')).toBe(0);
+    expect(run('apply')).toBe(1);
+    expect(existsSync(deployed)).toBe(false);
+    expect(readFileSync(summary, 'utf8')).not.toContain('Simulated migration');
+  },
+);
+
+it.each([
+  [{ database: 'prod' }, 'DEV database'],
+  [{ database: 'pp' }, 'DEV database'],
+  [
+    { supportedClients: { ...state.test.clients, PP: '0.3.0' } },
+    'Incompatible client: PP',
+  ],
+  [{ migrations: 'failed' }, 'Migration failed'],
+  [{ deployment: 'failed' }, 'Image deployment failed'],
+] as const)('rejects %s before the API switch', (values, message) => {
+  scenario(values);
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(1);
+  expect(existsSync(deployed)).toBe(false);
+  const output = readFileSync(summary, 'utf8');
+  expect(output).toContain(message);
+  expect(output).not.toContain('GET /api/health passed');
+});
+
+it.each([
+  [{ served: 'previous' }, 'Unexpected API version'],
+  [
+    {
+      account: {
+        id: 'demo-student',
+        emailVerified: true,
+        roles: 'NOT_STUDENT',
+      },
+    },
+    'GET /api/auth/me failed',
+  ],
+  [{ health: { status: 'unavailable' } }, 'GET /api/health failed'],
+  [
+    {
+      account: {
+        id: 'private-marker',
+        roles: ['STUDENT'],
+        emailVerified: true,
+      },
+    },
+    'GET /api/auth/me failed',
+  ],
+] as const)(
+  'reports a partial delivery after %s and keeps the original reference',
+  (values, message) => {
+    scenario(values);
+    expect(run('plan')).toBe(0);
+    expect(run('apply')).toBe(1);
+    expect(existsSync(deployed)).toBe(true);
+    const output = readFileSync(summary, 'utf8');
+    expect(output).toContain(message);
+    expect(output).toContain(state.test.digest);
+    expect(output).toContain('No automatic rollback');
+    expect(output).not.toContain('Result: verified');
+  },
+);
+
+it('rejects a second digest for the commit already served', () => {
+  baseline({ commit: candidate });
+  expect(run('plan')).toBe(0);
+  expect(run('apply')).toBe(1);
+  expect(existsSync(deployed)).toBe(false);
+});
+
+it.each([null, 'unknown'])(
+  'fails closed on a missing or invalid served version %p even for a duplicate',
+  (served) => {
+    baseline({
+      commit: candidate,
+      digest,
+      simulation: { ...state.test.simulation, served },
+    });
+    expect(run('plan')).toBe(0);
+    expect(run('apply')).toBe(1);
+    expect(readFileSync(summary, 'utf8')).toContain('Missing API version');
+  },
+);

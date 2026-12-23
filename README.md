@@ -146,13 +146,13 @@ Le [workflow des tags](.github/workflows/release-tag.yml) prépare une image de 
 
 | Tag du Back | Cible | Commit à marquer |
 | --- | --- | --- |
-| `test-222-rc0` | Test d’une fonctionnalité de l’issue #222 | Tout commit présent sur une branche poussée. |
-| `v2.3.4-rc0` | Test de la version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
+| `test-photo`, `test-224-rc1` | DEV, test de fonctionnalité | Tout commit présent sur une branche poussée. |
+| `v2.3.4-rc0` | DEV, version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
 | `v2.3.4` | Préparation de la PROD | Même règle de branche, sans passage préalable obligatoire par un candidat. |
 
-Les deux formats de test ciblent la même API, partagée par les sites DEV et PP. Le Back refuse les anciens préfixes `dev-` et `pp-`. Les tags du Front et de l’Admin restent indépendants.
+Le Back a deux cibles, DEV et PROD. La cible technique `test` désigne la DEV. Les sites Front DEV et PP appellent cette même API. Prévenir l’équipe sur Teams avant de changer la DEV. La coordination est manuelle.
 
-Pousser les tags en minuscules, un par un. Utiliser un nouveau numéro à chaque correction (`rc0`, `rc1`…) et conserver les anciens tags. L’approbation manuelle d’**Execute Apply** en PROD relève du workflow de livraison à venir.
+Après `test-`, choisir un nom en minuscules commençant par une lettre ou un chiffre. Les chiffres, tirets, points et tirets bas sont acceptés dans un tag Git valide de 128 caractères au plus. Le numéro d’issue et le suffixe `-rcN` sont facultatifs. Pousser les tags un par un et choisir un nouveau nom à chaque correction. Seule une version stable `vX.Y.Z` peut servir au lancement manuel de la PROD.
 
 La CI rejoue les contrôles du commit exact, y compris PostgreSQL et ClamAV. Seul le job de publication dispose du droit d’écriture dans GitHub Container Registry (GHCR) via le jeton temporaire GitHub.
 
@@ -160,13 +160,17 @@ Après succès, le job retrouve l’image `sha-<commit>` ou la construit en `lin
 
 Le résumé GitHub Actions associe le tag, le commit et la référence immuable `ghcr.io/sabsab93/epolia-back@sha256:…`. Conserver cette référence pour chaque version livrée et vérifier qu’elle reste lisible avec `docker buildx imagetools inspect <référence>` avant tout retour arrière. Le workflow ne supprime aucune version. [GitHub indique que le stockage et le transfert des images sont actuellement gratuits](https://docs.github.com/en/billing/concepts/product-billing/github-packages). Vérifier cette tarification avant toute évolution de la rétention.
 
-### Simuler le plan de livraison de l’API
+### Simuler la livraison de l’API
 
 Dans **Actions → Publish tagged API images and simulate deployment**, ouvrir le résumé de l’exécution.
 
-- Avec un tag de test ou une version candidate, la CI vérifie le commit puis publie ou réutilise réellement son image GHCR. **Execute Plan** simule l’impact sur l’API et la base communes à DEV et PP. **Execute Apply** relit les références et compare le plan complet. Tout écart impose de refaire le plan.
+- Avec un tag de test ou une version candidate, la CI vérifie le commit puis publie ou réutilise réellement son image GHCR. **Execute Plan** affiche les changements prévus. **Execute Apply** relit les références et compare le plan complet. Tout écart impose de refaire le plan.
 - Un tag stable prépare uniquement l’image. Pour simuler le plan PROD, choisir **Run workflow** depuis `main`, saisir le tag stable et copier uniquement `sha256:…` depuis le résumé de l’image. Cette simulation vérifie le format du digest. Le contrôle dans le registre et la confirmation de la livraison PROD relèvent de [Back #227](https://github.com/SabSab93/epolia-back/issues/227).
 
 Les [données de simulation](tests/ci/fixtures/api-deployments.json) représentent les versions en service, les clients, le coût et le repli. Aucun accès à Render ou à Supabase. Le plan refuse les données manquantes, un coût non nul et toute modification des migrations déjà appliquées. Pour une nouvelle migration, examiner le SQL et arbitrer tout risque de perte de données avant de renseigner son nom et son identifiant Git dans `reviewedMigrations` sur `main`. Toute modification du fichier invalide cette revue.
+
+En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilité des clients. Elle simule les migrations approuvées avant la bascule vers l’image identifiée par son digest. Une image déjà en place est vérifiée sans seconde bascule. Les réponses simulées couvrent la version servie, `GET /api/health` et `GET /api/auth/me` pour un compte fictif. Le résumé conserve la référence précédente et indique l’étape en échec. Le retour arrière reste manuel.
+
+GitHub met les simulations en file par cible. Chaque exécution démarre avec un dernier numéro de livraison fictif (`lastRun`). Les essais de doublons et de livraisons tardives restent isolés. Avant l’activation réelle, il faudra relire l’état partagé entre exécutions et vérifier que Render ne déploie pas déjà automatiquement.
 
 Pour répéter le circuit sans publication, exécuter `npm test -- --runInBand tests/ci`. Les tests créent leurs tags dans des dépôts temporaires isolés.

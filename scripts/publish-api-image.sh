@@ -22,10 +22,7 @@ digest_of() {
 }
 
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail 'Expected a full commit SHA'
-number='(0|[1-9][0-9]*)'
-version="v${number}[.]${number}[.]${number}"
-tag_pattern="^(test-[1-9][0-9]*-rc${number}|${version}(-rc${number})?)$"
-[[ "$GITHUB_REF_NAME" =~ $tag_pattern ]] || fail 'Expected a test, release candidate or stable tag'
+node "$(dirname "$0")/resolve-release-tag.mjs" --check-name "$GITHUB_REF_NAME" || fail 'Invalid API tag'
 
 digest=$(digest_of "$commit_ref")
 existing=$(digest_of "$candidate")
