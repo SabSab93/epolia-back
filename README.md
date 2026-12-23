@@ -162,12 +162,12 @@ Le résumé GitHub Actions associe le tag, le commit et la référence immuable 
 
 ### Simuler la livraison de l’API
 
-Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **API release (simulation)**, la même exécution contrôle le tag, lance **Tests**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
+Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **API release (simulation)**, la même exécution contrôle le tag, lance **Tests / quality**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
 
 - Un tag de test ou une version candidate lance Apply automatiquement sur la cible DEV.
 - Un tag stable prépare le plan PROD sans ressaisie. Examiner les versions, les clients, les migrations, la sauvegarde requise et la version de repli avant de confirmer. Le contrôle relit l’image, le plan et les droits. Aucune sauvegarde ni migration réelle.
 
-Dans **Actions**, ouvrir l’exécution au nom du tag pour voir les étapes et leur résultat. Seul **Execute Apply** de la cible choisie s’exécute. GitHub indique l’autre comme ignoré. Après un incident temporaire, utiliser **Re-run jobs** → **Re-run all jobs** sur cette exécution pour recalculer le plan et refaire la confirmation PROD. Le tag et le commit restent identiques. Pour corriger le code, pousser un nouveau tag.
+Dans **Actions**, ouvrir l’exécution au nom du tag pour voir les étapes et leur résultat. GitHub affiche un seul **Execute Apply** pour la cible du tag. Si le plan échoue, cette étape est ignorée. Après un incident temporaire, utiliser **Re-run jobs** → **Re-run all jobs** sur cette exécution pour recalculer le plan et refaire la confirmation PROD. Le tag et le commit restent identiques. Pour corriger le code, pousser un nouveau tag.
 
 Pour le tag stable, ouvrir **Review deployments** → **prod-simulation** → **Approve and deploy**. La personne qui a poussé le tag peut confirmer. Garder la liste des approbateurs de cet environnement GitHub à jour lors de chaque arrivée ou départ de collaborateurs en écriture. La confirmation ne déclenche aucun déploiement réel.
 

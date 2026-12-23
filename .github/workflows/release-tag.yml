@@ -31,7 +31,7 @@ jobs:
         run: node scripts/resolve-release-tag.mjs
 
   validate:
-    name: Tests
+    name: Tests / quality
     needs: identify
     if: needs.identify.outputs.target == 'test' || needs.identify.outputs.target == 'prod'
     uses: ./.github/workflows/ci.yml
@@ -118,15 +118,18 @@ jobs:
         run: node scripts/api-deployment-plan.mjs plan
 
   apply:
-    name: Execute Apply (DEV)
-    if: needs.identify.outputs.target == 'test'
-    needs: &planned [identify, validate, image, plan]
-    concurrency:
-      group: api-simulation-test
-      queue: max
+    name: Execute Apply
+    needs: [identify, validate, image, plan]
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.identify.outputs.target == 'test' && 'dev-simulation' || 'prod-simulation' }}
+      deployment: false
+    concurrency:
+      group: api-simulation-${{ needs.identify.outputs.target }}
+      queue: max
+    permissions: *inspect
     env: *build
-    steps: &apply
+    steps:
       - *checkout
       - *registry
       - name: Recheck the plan and simulate Apply
@@ -135,18 +138,3 @@ jobs:
           PRIOR_APPROVALS: ${{ needs.plan.outputs.approvals }}
           APPROVED_PLAN: ${{ needs.plan.outputs.plan }}
         run: node scripts/api-deployment-plan.mjs apply
-
-  prod-apply:
-    name: Execute Apply (PROD)
-    if: needs.identify.outputs.target == 'prod'
-    needs: *planned
-    environment:
-      name: prod-simulation
-      deployment: false
-    concurrency:
-      group: api-simulation-prod
-      queue: max
-    runs-on: ubuntu-latest
-    permissions: *inspect
-    env: *build
-    steps: *apply
