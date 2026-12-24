@@ -132,6 +132,8 @@ Appliquer la migration `20261218110000_confirm_student_public_identity` avant le
 
 ### Études et justificatif
 
+Pour la DEV hébergée, suivre le [guide du dépôt des justificatifs](STUDENT_VERIFICATION_DEPLOYMENT.md) pour raccorder le stockage privé et ClamAV, tester la livraison et réagir en cas de panne.
+
 Le [cadrage des changements de formation en V1](STUDENT_EDUCATION_CHANGES.md) précise quand protéger les études et comment distinguer un changement de cursus d’un renouvellement.
 
 ### Suggestions étudiantes

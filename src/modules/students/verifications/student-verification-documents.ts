@@ -165,15 +165,14 @@ export async function submitStudentVerification(
       : null;
   const provisionalDeadline = new Date(Date.now() + abandonedUploadMs);
   if (storageKey) {
-    await prisma.studentVerificationObjectCleanup.create({
-      data: { storageKey, deleteAfter: provisionalDeadline },
-    });
+    await uploadStudentDocument(storageKey, document.type, document.body, () =>
+      prisma.studentVerificationObjectCleanup.create({
+        data: { storageKey, deleteAfter: provisionalDeadline },
+      }),
+    );
   }
 
   try {
-    if (storageKey) {
-      await uploadStudentDocument(storageKey, document.type, document.body);
-    }
     return await prisma.$transaction(async (tx) => {
       // The account row serializes submissions and account anonymization.
       const account = await tx.user.updateMany({

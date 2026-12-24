@@ -1,7 +1,7 @@
 // Compare database identities, never credentials. The allowlist must come
 // from the deployment environment, independently of the connection URLs.
 // Use "<project-ref>/<database>" or "local:<port>/<database>" in CI.
-function target(value: string | undefined, migration: boolean) {
+export function databaseTarget(value: string | undefined, migration: boolean) {
   if (!value || !URL.canParse(value)) return;
   const url = new URL(value);
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) return;
@@ -32,8 +32,8 @@ export function isDevDatabase(env: NodeJS.ProcessEnv): boolean {
     if (prod.split('/')[0] === dev.split('/')[0]) return false;
   }
   return (
-    target(env.DATABASE_URL, false) === dev &&
-    target(env.DIRECT_URL, true) === dev
+    databaseTarget(env.DATABASE_URL, false) === dev &&
+    databaseTarget(env.DIRECT_URL, true) === dev
   );
 }
 

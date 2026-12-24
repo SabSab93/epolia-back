@@ -1,20 +1,25 @@
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
+import {
+  hasJpegStructure,
+  hasPdfStructure,
+  hasPngStructure,
+} from './student-document-format';
 
 export const maxStudentDocumentSize = 10_000_000;
 
 const documentFormats = {
   'application/pdf': {
     extension: 'pdf',
-    signature: Buffer.from('%PDF-'),
+    matches: hasPdfStructure,
   },
   'image/jpeg': {
     extension: 'jpg',
-    signature: Buffer.from([0xff, 0xd8, 0xff]),
+    matches: hasJpegStructure,
   },
   'image/png': {
     extension: 'png',
-    signature: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    matches: hasPngStructure,
   },
 };
 
@@ -52,11 +57,8 @@ export function validateStudentDocument(
   if (body.length > maxStudentDocumentSize) {
     throw new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large');
   }
-  const { extension, signature } = documentFormats[type];
-  if (
-    body.length <= signature.length ||
-    !body.subarray(0, signature.length).equals(signature)
-  ) {
+  const { extension, matches } = documentFormats[type];
+  if (!matches(body)) {
     throw new AppError(
       415,
       'STUDENT_DOCUMENT_TYPE_UNSUPPORTED',
@@ -142,12 +144,47 @@ function objectPath(bucket: string, key: string) {
 
 async function ensurePrivateBucket(storage: ReturnType<typeof storageConfig>) {
   const response = await storageFetch(storage, '/bucket/' + storage.bucket);
-  const bucket = response.ok ? await response.json().catch(() => null) : null;
-  if (bucket?.public !== false) {
+  const bucket: unknown = response.ok
+    ? await response.json().catch(() => null)
+    : null;
+  if (
+    !bucket ||
+    typeof bucket !== 'object' ||
+    !('public' in bucket) ||
+    bucket.public !== false
+  ) {
     throw new AppError(
       503,
       'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
       'A private storage bucket is required',
+    );
+  }
+  return bucket;
+}
+
+// Read only bucket metadata. Never fetch a student's file for a deployment check.
+export async function checkStudentDocumentStorage(storage = storageConfig()) {
+  const bucket = await ensurePrivateBucket(storage);
+  const types =
+    'allowed_mime_types' in bucket ? bucket.allowed_mime_types : undefined;
+  const limit =
+    'file_size_limit' in bucket ? bucket.file_size_limit : undefined;
+  if (
+    !Array.isArray(types) ||
+    !Object.keys(documentFormats).every((type) => types.includes(type)) ||
+    types.some(
+      (type: unknown) =>
+        typeof type !== 'string' || !Object.hasOwn(documentFormats, type),
+    ) ||
+    typeof limit !== 'number' ||
+    !Number.isSafeInteger(limit) ||
+    limit < maxStudentDocumentSize ||
+    limit > 10 * 1024 * 1024
+  ) {
+    throw new AppError(
+      503,
+      'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+      'Check the private bucket file types and size limit',
     );
   }
 }
@@ -166,22 +203,28 @@ export async function uploadStudentDocument(
   key: string,
   type: StudentDocumentType,
   body: Buffer,
+  reserveCleanup: () => Promise<unknown>,
 ) {
   const storage = storageConfig();
-  await ensurePrivateBucket(storage);
-  const response = await storageFetch(
-    storage,
-    '/object/' + objectPath(storage.bucket, key),
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': type,
-        'Cache-Control': 'no-store',
-        'x-upsert': 'false',
-      },
-      body: new Uint8Array(body),
+  await checkStudentDocumentStorage(storage);
+  const path = '/object/' + objectPath(storage.bucket, key);
+  await reserveCleanup();
+  const response = await storageFetch(storage, path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': type,
+      'Cache-Control': 'no-store',
+      'x-upsert': 'false',
     },
-  );
+    body:
+      body.buffer instanceof ArrayBuffer
+        ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+        : new Uint8Array(body),
+  }).catch(async (error: unknown) => {
+    // The write may finish after this delete. Keep the reservation for a second pass.
+    await deleteStudentDocument(key).catch(() => undefined);
+    throw error;
+  });
   assertStorageSuccess(response);
 }
 

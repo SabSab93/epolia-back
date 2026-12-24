@@ -158,7 +158,7 @@ export const studentVerificationPaths = {
     post: {
       summary: 'Upload a school document and submit a verification request',
       description:
-        'Send the file bytes directly. The server scans them before storing a clean file in the private bucket. A detected file creates a rejected request without storing the file. An unavailable antivirus prevents submission. The maximum file size is 10,000,000 bytes.',
+        'Send the original PDF or a static JPEG or PNG of up to 50 million pixels. Send raw bytes, up to 10,000,000 bytes per file. The server checks the structure and scans those bytes before private storage. A detection refuses the file. An unavailable scanner prevents submission.',
       tags,
       security,
       parameters: [
@@ -206,7 +206,8 @@ export const studentVerificationPaths = {
         },
         413: { description: 'Document is larger than 10 MB' },
         415: {
-          description: 'Unsupported media type or invalid file signature',
+          description:
+            'Unsupported type, invalid file structure or unsupported image dimensions',
         },
         422: {
           description:
@@ -215,7 +216,7 @@ export const studentVerificationPaths = {
         429: { description: 'Upload rate limit reached' },
         503: {
           description:
-            'STUDENT_DOCUMENT_SCAN_UNAVAILABLE or STUDENT_DOCUMENT_STORAGE_UNAVAILABLE. No request created.',
+            'STUDENT_DOCUMENT_BUSY, STUDENT_DOCUMENT_SCAN_UNAVAILABLE or STUDENT_DOCUMENT_STORAGE_UNAVAILABLE. No request created.',
         },
       },
     },

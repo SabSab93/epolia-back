@@ -165,23 +165,19 @@ jobs:
             }
           ' /proc/self/mountinfo
 
-      - name: Scan a test document with ClamAV
+      - name: Set up Node.js for the scanner test
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Test the local and hosted API against ClamAV
+        env:
+          TEST_CLAMAV: 'true'
         run: |
           test "$(docker compose --profile antivirus port clamav 3310)" = "127.0.0.1:3310"
-          python3 - <<'PYTHON'
-          import socket
-
-          document = b"Epolia ClamAV test document"
-          expected = b"stream: OK\0"
-          request = b"zINSTREAM\0" + len(document).to_bytes(4, "big") + document + bytes(4)
-          with socket.create_connection(("127.0.0.1", 3310), timeout=10) as scanner:
-              scanner.sendall(request)
-              with scanner.makefile("rb") as reply:
-                  verdict = reply.read(len(expected))
-          if verdict != expected:
-              raise SystemExit(f"Unexpected ClamAV verdict: {verdict!r}")
-          print("ClamAV verdict: CLEAN")
-          PYTHON
+          npm ci --ignore-scripts
+          npm test -- --runInBand tests/integration/clamav-tls.spec.ts
 
       - name: Show ClamAV logs on failure
         if: failure()

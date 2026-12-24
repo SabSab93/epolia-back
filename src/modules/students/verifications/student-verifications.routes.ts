@@ -23,7 +23,12 @@ import {
 } from '@/modules/students/educations/student-education-change';
 import { lockStudentProfile } from '@/modules/students/eligibility';
 import { AppError } from '@/errors/app-error';
-import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
+import {
+  scannerWakeRateLimit,
+  scannerStudentRateLimit,
+  studentDocumentRateLimit,
+} from '@/middlewares/rate-limit.middleware';
+import { prepareScanner } from './student-verification-scanner';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import {
@@ -213,24 +218,92 @@ async function prepareApprovedDates(
   return { validFrom, validUntil, ...certificateRenewalDates(validUntil) };
 }
 
+// Limit buffered uploads per process, including requests waiting for the scanner.
+const readDocument = raw({
+  type: () => true,
+  inflate: false,
+  limit: maxStudentDocumentSize,
+});
+const maxActiveUploads = 3;
+let activeUploads = 0;
+
+function boundedUpload(handle: RequestHandler): RequestHandler {
+  return async (request, response, next) => {
+    if (activeUploads >= maxActiveUploads) {
+      throw new AppError(
+        503,
+        'STUDENT_DOCUMENT_BUSY',
+        'All upload slots are in use',
+      );
+    }
+    activeUploads++;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        readDocument(request, response, (error: unknown) => {
+          if (!error) resolve();
+          else
+            reject(
+              error instanceof Error
+                ? error
+                : new Error('Invalid document body'),
+            );
+        });
+      });
+      if (!response.destroyed) await handle(request, response, next);
+    } finally {
+      activeUploads--;
+    }
+  };
+}
+
+function requireDocumentStorage() {
+  if (!verificationStorageConfigured()) {
+    throw new AppError(
+      503,
+      'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+      'Private storage is not configured',
+    );
+  }
+}
+
+const scannerStatus: RequestHandler = async (request, response) => {
+  requireStudent(response);
+  requireDocumentStorage();
+  const status = await prepareScanner(request.method === 'POST');
+  response.set('Cache-Control', 'private, no-store');
+  response.status(status === 'ready' ? 200 : 202).json({ status });
+};
+
+studentVerificationsRouter.post(
+  '/student-verifications/prepare',
+  requireAuth,
+  scannerWakeRateLimit,
+  scannerStudentRateLimit,
+  scannerStatus,
+);
+studentVerificationsRouter.get(
+  '/student-verifications/prepare',
+  requireAuth,
+  scannerStatus,
+);
+
 studentVerificationsRouter.post(
   '/student-verifications',
   requireAuth,
   studentDocumentRateLimit,
-  (request, response, next) => {
+  async (request, response, next) => {
     requireStudent(response);
     studentDocumentType(request.get('Content-Type'));
-    if (!verificationStorageConfigured()) {
+    requireDocumentStorage();
+    if ((await prepareScanner(false)) !== 'ready')
       throw new AppError(
         503,
-        'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
-        'Private storage is not configured',
+        'STUDENT_DOCUMENT_SCAN_STARTING',
+        'Scanner is starting',
       );
-    }
     next();
   },
-  raw({ type: () => true, inflate: false, limit: maxStudentDocumentSize }),
-  async (request, response) => {
+  boundedUpload(async (request, response) => {
     const student = requireStudent(response);
     const { educationId } = request.query;
     if (typeof educationId !== 'string' || !uuidRegex.test(educationId)) {
@@ -265,7 +338,7 @@ studentVerificationsRouter.post(
       );
     }
     response.status(201).json(serializeCertificateDates(verification));
-  },
+  }),
 );
 
 studentVerificationsRouter.get(
