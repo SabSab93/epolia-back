@@ -100,8 +100,8 @@ export function simulateDevApply(plan) {
           /^dep-[a-z0-9]+$/.test(id),
         'Render did not confirm a deployment start',
       );
-      if (api && body.commit) {
-        assert(body.commit.id === commit, 'Render selected another commit');
+      if (api) {
+        assert(body.commit?.id === commit, 'Unverified Render commit');
       }
       record(
         'Simulated Render start for ' +

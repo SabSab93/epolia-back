@@ -68,7 +68,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if git diff --quiet "$BASE" HEAD -- .github/workflows/ci.yml .github/workflows/release-tag.yml Dockerfile scripts tests/ci; then
+          if git diff --quiet "$BASE" HEAD -- .github/workflows/ci.yml .github/workflows/release-tag.yml Dockerfile scripts tests/ci prisma/migrations; then
             echo 'No delivery changes to rehearse.'
             exit 0
           fi

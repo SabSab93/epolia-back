@@ -269,6 +269,7 @@ it.each([
   { source: 'git', status: 202 },
   { source: 'git', status: 401 },
   { source: 'git', status: 201, body: {} },
+  { source: 'git', status: 201, body: { id: 'dep-demo' } },
   {
     source: 'git',
     status: 201,
