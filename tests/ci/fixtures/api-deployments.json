@@ -36,6 +36,11 @@
     "lastRun": 0,
     "simulation": {
       "database": "dev",
+      "render": {
+        "source": "image",
+        "status": 200,
+        "body": { "deploy": { "id": "dep-simulation" } }
+      },
       "candidateCapabilities": [
         "account",
         "directory",

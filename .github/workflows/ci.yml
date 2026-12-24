@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -60,6 +61,18 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Simulate a DEV tag through Plan and Apply
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- .github/workflows/ci.yml .github/workflows/release-tag.yml Dockerfile scripts tests/ci; then
+            echo 'No delivery changes to rehearse.'
+            exit 0
+          fi
+          bash tests/ci/rehearse-dev-tag.sh
 
   catalog-integration:
     name: Catalog PostgreSQL integration

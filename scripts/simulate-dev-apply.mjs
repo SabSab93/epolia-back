@@ -7,9 +7,27 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
+// Describe one request without ever reading credentials or contacting Render.
+export function prepareRenderDev(source, commit, image) {
+  assert(source === 'git' || source === 'image', 'Unknown Render source');
+  const request = { service: 'epolia-api-dev', method: 'POST' };
+  // A hook with "ref" would disable automatic deploys from main.
+  if (source === 'git') {
+    return { ...request, via: 'api', body: { commitId: commit } };
+  }
+  return {
+    ...request,
+    via: 'hook',
+    query: new URLSearchParams({ imgURL: image }).toString(),
+  };
+}
+
 export function devCandidate(plan) {
   return {
+    run: plan.run,
+    attempt: plan.attempt,
     runNumber: plan.runNumber,
+    render: plan.render,
     tag: plan.tag,
     commit: plan.commit,
     image: plan.image,
@@ -68,6 +86,29 @@ export function simulateDevApply(plan) {
     if (alreadyServed || repeated) {
       record('Image already present. No second deployment or migration.');
     } else {
+      stage = 'Render request';
+      const { status, body } = simulation.render;
+      assert(
+        status !== 202,
+        'Render deploy queued. Verify it before retrying.',
+      );
+      const api = plan.render.via === 'api';
+      const id = api ? body?.id : body?.deploy?.id;
+      assert(
+        status === (api ? 201 : 200) &&
+          typeof id === 'string' &&
+          /^dep-[a-z0-9]+$/.test(id),
+        'Render did not confirm a deployment start',
+      );
+      if (api && body.commit) {
+        assert(body.commit.id === commit, 'Render selected another commit');
+      }
+      record(
+        'Simulated Render start for ' +
+          plan.render.service +
+          '. Verification pending.',
+      );
+
       stage = 'migration';
       for (const [name] of pending) {
         assert(

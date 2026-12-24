@@ -132,6 +132,20 @@ jobs:
     steps:
       - *checkout
       - *registry
+      - name: Prevent an older tag from replacing a newer DEV release
+        if: needs.identify.outputs.target == 'test'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Feature tags and release candidates share the same DEV API.
+          latest=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/release-tag.yml/runs?event=push&status=success&per_page=100" \
+            | jq -er '[.[].workflow_runs[] | select(.display_title | test("^API / (test-|v[0-9]+[.][0-9]+[.][0-9]+-rc[0-9]+$)")) | .run_number] | max // 0')
+          if (( latest > GITHUB_RUN_NUMBER )); then
+            echo "A newer DEV release already succeeded. Apply blocked." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - id: receipt
         name: Recheck the plan and simulate Apply
         env:

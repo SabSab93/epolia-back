@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, resolveRelease } from './resolve-release-tag.mjs';
 import { checkClients } from './release-compatibility.mjs';
-import { simulateDevApply } from './simulate-dev-apply.mjs';
+import { prepareRenderDev, simulateDevApply } from './simulate-dev-apply.mjs';
 import { checkProdAccess, inspectProdImage } from './prod-simulation.mjs';
 
 const env = process.env;
@@ -87,6 +87,11 @@ function buildPlan(step) {
     blocked,
     planner,
     authorization,
+    render: production
+      ? undefined
+      : prepareRenderDev(current.simulation.render?.source, commit, image),
+    run: env.GITHUB_RUN_ID,
+    attempt: env.GITHUB_RUN_ATTEMPT,
     runNumber: Number(env.GITHUB_RUN_NUMBER),
   };
 }
@@ -147,7 +152,7 @@ function simulate(step) {
     '### Execute Plan (simulation only)',
     'Current API, clients, cost and rollback are simulated. No deployment or database write.',
     target === 'test'
-      ? 'The tag workflow has published or reused a real image in GHCR.'
+      ? 'Only tag pushes publish or reuse an image in GHCR. PR simulations build locally.'
       : 'Read-only image check. A database backup is required before deployment (simulated only).',
     '- Repository: ' + plan.repo,
     '- Target: ' +
@@ -157,6 +162,12 @@ function simulate(step) {
     '- Current API: ' + current.version + ' at ' + current.commit,
     '- Requested API: ' + tag + ' at ' + commit,
     '- Image: ' + image,
+    ...(plan.render
+      ? [
+          `- Render rehearsal only: ${plan.render.method} ${plan.render.service} via ${plan.render.via} (${plan.render.query ?? JSON.stringify(plan.render.body)})`,
+          '- The source is fictitious. No Render credentials or requests.',
+        ]
+      : []),
     '- Clients: ' + dependencies.join(', '),
     '- Rollback: ' +
       current.version +
