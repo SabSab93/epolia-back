@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createPublicKey } from 'node:crypto';
 import { uuidRegex } from '@/validation/input-formats';
 import { checkDeploymentTargets } from '@/config/production-targets';
 
@@ -119,7 +120,28 @@ function readStudentVerificationReviewerIds(value: string | undefined) {
   return new Set(ids);
 }
 
+export function readAdminRecords(env: NodeJS.ProcessEnv) {
+  const pem = env.ADMIN_RECORDS_PUBLIC_KEY;
+  if (pem === undefined) return;
+  const target = env.DEPLOY_ENV ?? 'local';
+  if (
+    env.STUDENT_VERIFICATION_REVIEWER_IDS?.trim() ||
+    (env.NODE_ENV === 'production' ? target !== 'dev' : target !== 'local') ||
+    !pem.startsWith('-----BEGIN PUBLIC KEY-----')
+  ) {
+    throw new Error('Check records environment, public key and legacy access');
+  }
+  const key = createPublicKey(pem.replaceAll('\\n', '\n'));
+  if (
+    key.asymmetricKeyType !== 'rsa' ||
+    (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048
+  )
+    throw new Error('Invalid records verification key');
+  return { target, key };
+}
+
 export const config = {
+  adminRecords: readAdminRecords(process.env),
   nodeEnv,
   port: Number(process.env.PORT) || 3000,
   corsOrigin,

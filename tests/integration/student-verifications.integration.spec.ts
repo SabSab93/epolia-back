@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recordsFixture } from '@root/tests/students/records-fixture';
 import { jpeg, png, schoolPdf } from '@root/tests/students/document-fixtures';
 import { AccountStatus, UserRole, VerificationStatus } from '@prisma/client';
 import jwt from 'jsonwebtoken';
@@ -197,6 +198,142 @@ describeDatabase('Student verification decisions', () => {
   afterAll(async () => {
     app.set('trust proxy', trustProxy);
     await prisma.$disconnect();
+  });
+
+  it('preserves public history and records a separate internal reviewer across cutover and rollback', async () => {
+    const legacy = await createAccount(UserRole.ADMIN);
+    const student = await createAccount(UserRole.STUDENT);
+    const old = await createVerification(student.id);
+    await review(legacy.authorization, old.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Historical',
+    }).expect(200);
+    const current = await createVerification(student.id);
+    const key = 'proofs/' + randomUUID() + '.pdf';
+    objects.set(key, document);
+    await prisma.studentVerification.update({
+      where: { id: current.id },
+      data: { schoolDocumentStorageKey: key },
+    });
+    const internal = recordsFixture();
+    reviewerIds.clear();
+    jest.replaceProperty(config, 'adminRecords', internal.access);
+    const path = adminPath + '/' + current.id;
+    const queue = adminPath + '?reviewable=true';
+    const detail = path + '?reviewable=true';
+    await request(app)
+      .get(queue)
+      .set('Authorization', legacy.authorization)
+      .expect(401);
+    for (const url of [queue, detail]) {
+      const result = await request(app)
+        .get(url)
+        .set('Authorization', internal.sign(url))
+        .expect(200);
+      expect(result.text).toContain(current.id);
+      expect(result.text).not.toMatch(
+        /private-note|storageKey|studentId|reviewedBy|proofs\//i,
+      );
+    }
+    const download = path + '/document';
+    const proof = internal.sign(download);
+    const file = await request(app)
+      .get(download)
+      .set('Authorization', proof)
+      .expect(200);
+    expect(file.body).toEqual(document);
+    const reads = jest.mocked(fetch).mock.calls.length;
+    await request(app).get(download).set('Authorization', proof).expect(409);
+    expect(fetch).toHaveBeenCalledTimes(reads);
+    const body = {
+      status: 'APPROVED',
+      ...defaultDates,
+      validUntil: '2099-01-01',
+    };
+    const decision = await review(
+      internal.sign(path + '/review', body),
+      current.id,
+      body,
+    ).expect(200);
+    expect(decision.body).toEqual({ id: current.id, ...body });
+    await request(app)
+      .get(download)
+      .set('Authorization', internal.sign(download))
+      .expect(404);
+    jest.replaceProperty(config, 'adminRecords', undefined);
+    await request(app)
+      .get(queue)
+      .set('Authorization', legacy.authorization)
+      .expect(403);
+    await request(app)
+      .get(queue)
+      .set('Authorization', internal.sign(queue))
+      .expect(401);
+    expect(
+      await prisma.studentVerification.findUnique({ where: { id: old.id } }),
+    ).toMatchObject({ reviewedByUserId: legacy.id });
+    const saved = await prisma.studentVerification.findUniqueOrThrow({
+      where: { id: current.id },
+      include: { internalActions: true },
+    });
+    expect(saved.reviewedByUserId).toBeNull();
+    expect(saved.internalActions).toHaveLength(2);
+    expect(saved.internalActions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'DOWNLOADED',
+          actorId: internal.actor,
+        }),
+        expect.objectContaining({
+          action: 'APPROVED',
+          actorId: internal.actor,
+          requestId: decision.headers['x-request-id'],
+          corrections: {
+            previousValidUntil: defaultDates.validUntil,
+            validUntil: body.validUntil,
+          },
+        }),
+      ]),
+    );
+  });
+
+  it('commits exactly one simultaneous decision and never accepts a failed scan', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const pending = await createVerification(student.id);
+    const internal = recordsFixture();
+    jest.replaceProperty(config, 'adminRecords', internal.access);
+    const path = adminPath + '/' + pending.id + '/review';
+    const body = { status: 'REJECTED', rejectionReason: 'Unreadable' };
+    const reviewers = [internal.actor, randomUUID()];
+    const outcomes = await Promise.all(
+      reviewers.map((sub) =>
+        review(internal.sign(path, body, { sub }), pending.id, body),
+      ),
+    );
+    expect(outcomes.map((result) => result.status).sort()).toEqual([200, 409]);
+    const actions = await prisma.studentRecordAction.findMany({
+      where: { verificationId: pending.id },
+    });
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      action: 'REJECTED',
+      actorId: reviewers[outcomes.findIndex((r) => r.status === 200)],
+    });
+    expect(JSON.stringify(actions)).not.toContain('Unreadable');
+    const blocked = await createVerification(student.id);
+    await prisma.studentVerification.update({
+      where: { id: blocked.id },
+      data: { scanStatus: 'DETECTED' },
+    });
+    const blockedPath = adminPath + '/' + blocked.id + '/review';
+    await review(internal.sign(blockedPath, body), blocked.id, body).expect(
+      409,
+    );
+    expect(
+      await prisma.studentRecordAction.count({
+        where: { verificationId: blocked.id },
+      }),
+    ).toBe(0);
   });
 
   it('only lets authenticated students wake the scanner and keeps polls passive', async () => {

@@ -16,6 +16,27 @@ La démonstration scolaire conserve Vercel pour le Front, Render pour l’API et
 - L’API limite les fichiers à 10 Mo et les images fixes à 50 mégapixels. Elle contrôle la structure du fichier sans le décompresser, avec au plus 4 096 sections par image examinées. Ces contrôles ne garantissent ni la lisibilité ni l’innocuité du document. L’analyse ClamAV reste obligatoire.
 - Chaque processus du Back traite au maximum trois dépôts simultanés. Si les trois places sont prises, réessayer un peu plus tard.
 
+## Traitement des dossiers par l’équipe
+
+Le raccordement [Admin #30](https://github.com/SabSab93/epolia/issues/30) se teste sur données fictives. Il reste désactivé sur les hébergeurs. L’API publique reste responsable des règles métier, de la pièce et du statut lu par l’étudiant.
+
+Le serveur Admin relit la session et les droits à chaque demande. Il signe avec sa propre clé RSA une autorisation limitée à la méthode, au chemin complet et à l’empreinte du contenu. Le Back vérifie la signature RS256, les deux serveurs et leur environnement, le droit `STUDENT_RECORDS`, l’identifiant interne et la durée de validité (30 secondes maximum). Les quatre opérations couvrent la file des dossiers à traiter, le détail, le téléchargement et la décision. Les journaux techniques contiennent le numéro de requête et le résultat HTTP. Ne jamais journaliser l’autorisation, la pièce ou le motif.
+
+| Historique | Attribution |
+| --- | --- |
+| Anciennes décisions et traces | Conserver `student_verifications.reviewed_by_user_id` et `admin_audit_logs.admin_user_id` tels quels. |
+| Nouvelles décisions et téléchargements | `student_record_actions.actor_id` identifie le compte interne. La décision et sa trace sont enregistrées ensemble. La suppression du dossier entraîne celle de ses traces internes. |
+| Autres interventions | Les références publiques des propositions de prestations (`reviewed_by_id`), des signalements (`handled_by_user_id`) et des opérations sur les comptes et tarifs restent historiques. Leur changement est hors du périmètre des justificatifs. |
+
+### Avant toute bascule DEV
+
+1. Obtenir l’accord de Sabrina. Vérifier la sauvegarde, le rôle de l’API et au moins un accès Admin complet utilisable. Comparer les identifiants historiques et internes explicitement avec l’équipe. Aucun rapprochement par e-mail, aucune copie des droits ou des sessions.
+2. Le SQL de [préparation](prisma/staged/student_record_actions/migration.sql) reste hors de `prisma/migrations`. Seule la base de test de la CI le reçoit. Pour l’activation, le déplacer dans une migration Prisma horodatée et retirer son chargement manuel dans le test de démarrage. Contrôler que la migration générée ne crée pas une seconde table et conserve les droits restreints. Vérifier les insertions avec le vrai rôle d’exécution avant d’ouvrir les accès.
+3. Vider `STUDENT_VERIFICATION_REVIEWER_IDS`. Le Back refuse de combiner cet ancien accès avec `ADMIN_RECORDS_PUBLIC_KEY` (clé publique PEM du serveur Admin, `DEPLOY_ENV=dev`). Seul le serveur Admin détient la clé privée. Utiliser une paire distincte par environnement. La PROD reste en simulation.
+4. Rejouer le [parcours de vérification](https://github.com/SabSab93/epolia/blob/main/docs/serveur-admin.md) et contrôler le statut côté étudiant. Vérifier aussi un fichier proche de 10 Mo sur les hébergeurs avant d’ouvrir la DEV.
+
+En cas d’incident, suspendre les appels côté Admin et retirer la clé publique côté Back en gardant la liste historique vide. Laisser le schéma et les décisions en place. Ne rétablir aucun droit révoqué. En cas de retour applicatif, conserver une version compatible avec les migrations déjà appliquées.
+
 ## 1. Préparer l’antivirus
 
 Utiliser un serveur privé approuvé et accessible depuis l’API. Prévoir 4 Gio de mémoire, les mises à jour des signatures avec FreshClam et un redémarrage automatique. Vérifier la date des signatures et la reprise après redémarrage. Surveiller la mémoire au rechargement des signatures.

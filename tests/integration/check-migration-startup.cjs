@@ -1,6 +1,6 @@
 // Use only the historical fixture on the CI PostgreSQL service.
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const env = process.env;
 assert.equal(env.PGDATABASE, 'epolia_catalog_test');
@@ -48,6 +48,24 @@ async function checkStartup() {
   delete env.DIRECT_URL;
   await prepareDatabase();
   console.log('Verified startup before and after the DEV upgrade.');
+
+  // This pending change must not be deployed by the hosted API at startup.
+  execFileSync('psql', [
+    '-X',
+    '-1',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-h',
+    '127.0.0.1',
+    '-p',
+    env.PGPORT,
+    '-d',
+    'epolia_catalog_test',
+    '-f',
+    'prisma/staged/student_record_actions/migration.sql',
+    '-f',
+    'tests/integration/records-runtime.sql',
+  ]);
 }
 
 checkStartup().finally(() => prisma.$disconnect());

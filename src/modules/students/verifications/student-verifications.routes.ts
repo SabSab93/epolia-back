@@ -29,6 +29,13 @@ import {
   studentDocumentRateLimit,
 } from '@/middlewares/rate-limit.middleware';
 import { prepareScanner } from './student-verification-scanner';
+import {
+  assertCurrent,
+  recordAction,
+  recordsActor,
+  reviewerAccess,
+  usedAuthorization,
+} from './records-access';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import {
@@ -462,8 +469,12 @@ studentVerificationsRouter.get(
 
 studentVerificationsRouter.use(
   '/admin/student-verifications',
-  requireAuthAllowUnverified,
-  requireStudentVerificationReviewer,
+  reviewerAccess(
+    Router().use(
+      requireAuthAllowUnverified,
+      requireStudentVerificationReviewer,
+    ),
+  ),
 );
 
 studentVerificationsRouter.get(
@@ -582,18 +593,42 @@ studentVerificationsRouter.get(
 studentVerificationsRouter.get(
   '/admin/student-verifications/:id/document',
   async (request, response) => {
-    const admin = getAuthUser(response);
+    const actor = recordsActor(response);
     const id = readVerificationId(request.params.id);
+    const where = actor
+      ? { id, ...reviewableVerification() }
+      : downloadableVerification(id);
     const verification = await prisma.studentVerification.findUnique({
-      where: downloadableVerification(id),
+      where,
       select: { studentId: true, schoolDocumentStorageKey: true },
     });
     if (!verification?.schoolDocumentStorageKey) throw verificationNotFound();
+    if (
+      actor &&
+      (await prisma.studentRecordAction.findUnique({
+        where: { requestId: actor.requestId },
+        select: { requestId: true },
+      }))
+    )
+      throw usedAuthorization();
     const document = await downloadStudentDocument(
       verification.schoolDocumentStorageKey,
     );
     await prisma.$transaction(
       async (tx) => {
+        const pending = await tx.studentVerification.findUnique({
+          where: {
+            ...where,
+            schoolDocumentStorageKey: verification.schoolDocumentStorageKey,
+          },
+          select: { id: true },
+        });
+        if (!pending) throw verificationNotFound();
+        if (actor) {
+          await recordAction(tx, actor, id, 'DOWNLOADED');
+          return;
+        }
+        const admin = getAuthUser(response);
         const reviewer = await tx.user.findUnique({
           where: {
             id: admin.id,
@@ -608,14 +643,6 @@ studentVerificationsRouter.get(
             'FORBIDDEN',
             'Active administrator account required',
           );
-        const pending = await tx.studentVerification.findUnique({
-          where: {
-            ...downloadableVerification(id),
-            schoolDocumentStorageKey: verification.schoolDocumentStorageKey,
-          },
-          select: { id: true },
-        });
-        if (!pending) throw verificationNotFound();
         await logAdminAction(
           tx,
           admin.id,
@@ -663,7 +690,8 @@ studentVerificationsRouter.get(
 studentVerificationsRouter.patch(
   '/admin/student-verifications/:id/review',
   async (request, response) => {
-    const admin = getAuthUser(response);
+    const actor = recordsActor(response);
+    const admin = actor ? undefined : getAuthUser(response);
     const id = readVerificationId(request.params.id);
     const review = readStudentVerificationReview(request.body);
     const correctedStart =
@@ -686,23 +714,25 @@ studentVerificationsRouter.patch(
     }
 
     const verification = await prisma.$transaction(async (tx) => {
-      // Serialize with changes to the reviewer's account before making a decision.
-      const adminAccount = await tx.user.updateMany({
-        where: { id: admin.id, status: AccountStatus.ACTIVE },
-        data: { status: AccountStatus.ACTIVE },
-      });
-      if (
-        adminAccount.count === 0 ||
-        !(await tx.userRoleAssignment.findUnique({
-          where: { userId_role: { userId: admin.id, role: UserRole.ADMIN } },
-          select: { userId: true },
-        }))
-      ) {
-        throw new AppError(
-          403,
-          'FORBIDDEN',
-          'Active administrator account required',
-        );
+      if (admin) {
+        // Serialize with changes to the legacy reviewer's public account.
+        const adminAccount = await tx.user.updateMany({
+          where: { id: admin.id, status: AccountStatus.ACTIVE },
+          data: { status: AccountStatus.ACTIVE },
+        });
+        if (
+          adminAccount.count === 0 ||
+          !(await tx.userRoleAssignment.findUnique({
+            where: { userId_role: { userId: admin.id, role: UserRole.ADMIN } },
+            select: { userId: true },
+          }))
+        ) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'Active administrator account required',
+          );
+        }
       }
 
       const where = { id, ...activeStudentVerification };
@@ -747,7 +777,7 @@ studentVerificationsRouter.patch(
           : undefined;
       const approval = review.status === VerificationStatus.APPROVED;
       if (
-        approval &&
+        (actor || approval) &&
         original.status === VerificationStatus.PENDING &&
         original.scanStatus !== StudentDocumentScanStatus.CLEAN
       ) {
@@ -757,14 +787,21 @@ studentVerificationsRouter.patch(
           'A favorable antivirus result is required before approval',
         );
       }
+      if (actor) assertCurrent(actor);
       const [updated] = await tx.studentVerification.updateManyAndReturn({
         where: {
           ...where,
+          ...(actor ? reviewableVerification() : {}),
           status: VerificationStatus.PENDING,
           ...(approval ? { scanStatus: StudentDocumentScanStatus.CLEAN } : {}),
           schoolDocumentStorageKey: { not: null },
         },
-        data: { ...review, ...dates, reviewedByUserId: admin.id, reviewedAt },
+        data: {
+          ...review,
+          ...dates,
+          reviewedByUserId: admin?.id ?? null,
+          reviewedAt,
+        },
         select: { ...adminVerificationSelect, schoolDocumentStorageKey: true },
       });
       if (updated) {
@@ -793,6 +830,7 @@ studentVerificationsRouter.patch(
             data: { replacedOn },
           });
           if (
+            admin &&
             original.validFrom &&
             dates.validFrom.getTime() !== original.validFrom.getTime()
           ) {
@@ -809,6 +847,7 @@ studentVerificationsRouter.patch(
             );
           }
           if (
+            admin &&
             correctedEnd &&
             correctedEnd.getTime() !== original.validUntil?.getTime()
           ) {
@@ -826,6 +865,34 @@ studentVerificationsRouter.patch(
               },
             );
           }
+        }
+        if (actor) {
+          const corrections = {
+            ...(dates &&
+            original.validFrom &&
+            dates.validFrom.getTime() !== original.validFrom.getTime()
+              ? {
+                  previousValidFrom: dateOnly(original.validFrom),
+                  validFrom: dateOnly(dates.validFrom),
+                }
+              : {}),
+            ...(dates &&
+            dates.validUntil.getTime() !== original.validUntil?.getTime()
+              ? {
+                  previousValidUntil: original.validUntil
+                    ? dateOnly(original.validUntil)
+                    : null,
+                  validUntil: dateOnly(dates.validUntil),
+                }
+              : {}),
+          };
+          await recordAction(
+            tx,
+            actor,
+            id,
+            review.status,
+            Object.keys(corrections).length ? corrections : undefined,
+          );
         }
         await scheduleStudentDocumentDeletion(
           tx,
@@ -850,8 +917,13 @@ studentVerificationsRouter.patch(
       );
     });
 
-    response
-      .set('Cache-Control', 'private, no-store')
-      .json(serializeCertificateDates(verification));
+    const result = serializeCertificateDates(verification);
+    response.set('Cache-Control', 'private, no-store');
+    if (actor) {
+      const { id, status, validFrom, validUntil } = result;
+      response.json({ id, status, validFrom, validUntil });
+      return;
+    }
+    response.json(result);
   },
 );
