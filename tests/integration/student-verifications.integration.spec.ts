@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
 import { config } from '@/config/env';
+import * as scanner from '@/modules/students/verifications/student-verification-scanner';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
 import { purgeDueStudentDocuments } from '@/modules/students/verifications/student-verification-documents';
 import { purgeStudentVerificationHistory } from '@/modules/students/verifications/student-verification-retention';
@@ -196,6 +197,51 @@ describeDatabase('Student verification decisions', () => {
   afterAll(async () => {
     app.set('trust proxy', trustProxy);
     await prisma.$disconnect();
+  });
+
+  it('only lets authenticated students wake the scanner and keeps polls passive', async () => {
+    const prepare = jest
+      .spyOn(scanner, 'prepareScanner')
+      .mockResolvedValue('starting');
+    const student = await createAccount(UserRole.STUDENT);
+    const customer = await createAccount(UserRole.CUSTOMER);
+    const path = submitPath + '/prepare';
+    await request(app).post(path).expect(401);
+    await request(app)
+      .post(path)
+      .set('Authorization', customer.authorization)
+      .expect(403);
+    await request(app)
+      .get(path)
+      .set('Authorization', customer.authorization)
+      .expect(403);
+    expect(prepare).not.toHaveBeenCalled();
+    await request(app)
+      .post(path)
+      .set('Authorization', student.authorization)
+      .expect(202, { status: 'starting' });
+    prepare.mockResolvedValueOnce('ready');
+    await request(app)
+      .get(path)
+      .set('Authorization', student.authorization)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200, { status: 'ready' });
+    expect(prepare.mock.calls).toEqual([[true], [false]]);
+    await upload(student.authorization, randomUUID()).expect(503);
+    expect(prepare).toHaveBeenLastCalledWith(false);
+    expect(scanStudentDocument).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(0);
+    config.studentVerificationBucket = '';
+    await request(app)
+      .post(path)
+      .set('Authorization', student.authorization)
+      .expect(503);
+    expect(prepare).toHaveBeenCalledTimes(3);
   });
 
   it('shows only the authenticated student their most recent status and history', async () => {

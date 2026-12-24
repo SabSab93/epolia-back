@@ -38,12 +38,25 @@ docker update --restart unless-stopped "$(docker compose --profile antivirus ps 
 
 Vérifier que le port affiché est `127.0.0.1:3310`. Après toute recréation du conteneur, revérifier sa politique de redémarrage. Vérifier également l'état de FreshClam et les mises à jour de sécurité de l'image. Le stockage persistant de l’antivirus sert aux signatures. Le serveur n’a besoin d’aucune clé Supabase.
 
-Exemple de service [stunnel](https://manpages.ubuntu.com/manpages/noble/man8/stunnel4.8.html) sur la machine de ClamAV, avec une adresse privée à adapter. Le fichier `api-dev.pem` contient uniquement le certificat public du client autorisé.
+### Mode à la demande sur Azure, après accord
+
+En DEV, le dépôt ouvre à 8 h et ferme à 21 h, heure de Paris, y compris pour le Front PP. En PROD, il est accessible à toute heure une fois le service activé. Aucune machine ne démarre à heure fixe.
+
+1. Un étudiant connecté et confirmé ouvre le formulaire de justificatif pendant son inscription, un renouvellement ou un changement d’études. Le Front appelle `POST /api/student-verifications/prepare` sans document. Le Back réveille la machine si nécessaire. Les simples connexions et la consultation du tableau de bord restent sans effet.
+2. Une réponse 202 indique un démarrage en cours. Le Front interroge le même chemin en GET toutes les cinq secondes, pendant trois minutes au maximum. Il conserve le fichier sur l’appareil. L’attente réelle reste à mesurer en DEV.
+3. Le Back n’annonce la disponibilité qu’après une réponse de ClamAV sur la connexion authentifiée. Le Front revérifie au clic d’envoi. Si la machine s’est endormie entre-temps, attendre le retour du service, puis confirmer à nouveau. Aucun envoi en arrière-plan. Le Back bloque le stockage sans verdict favorable.
+4. Le relais de la machine demande la [désallocation Azure](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/deallocate?view=rest-compute-2025-04-01) dix minutes après la dernière activité, même si Render s’endort. Chaque préparation active et chaque analyse relancent ce délai. Les sondes et la consultation de l’état ne le prolongent pas. À 21 h en DEV, les analyses déjà engagées se terminent et les nouveaux dépôts sont refusés.
+
+Prévoir une machine distincte par environnement. Vérifier la région, les crédits et le coût du disque et de l’adresse IP, qui peuvent rester facturés après désallocation. Conserver la limite de dépenses du crédit étudiant et faire valider les coûts avant création.
+
+Sur la VM, copier uniquement les trois fichiers JavaScript de `dist/scanner/` produits par `npm run build`. Utiliser Node.js 24 et lancer `node dist/scanner/host.js` sous un compte dédié, supervisé au démarrage par systemd avec redémarrage automatique. Le minuteur doit démarrer même si ClamAV est en panne. Définir seulement `DEPLOY_ENV` (`dev` ou `prod`) et `CLAMAV_AZURE_VM_ID` (identifiant Azure complet de cette VM). Donner à [l’identité managée système de la VM](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token) uniquement le droit `Microsoft.Compute/virtualMachines/deallocate/action` sur elle-même. Autoriser son accès direct aux métadonnées Azure et interdire cet accès aux conteneurs.
+
+Exemple de service [stunnel](https://manpages.ubuntu.com/manpages/noble/man8/stunnel4.8.html) sur la machine de ClamAV, avec une adresse privée à adapter. Le fichier `api-dev.pem` contient uniquement le certificat public du client autorisé. En mode à la demande, le relais sur 3311 reçoit les flux authentifiés et les transmet à ClamAV sur 3310. Garder les deux ports sur la boucle locale. Le branchement direct sur 3310 est réservé au mode permanent sans automatisation Azure.
 
 ```ini
 [clamav-dev]
 accept = 10.0.0.5:443
-connect = 127.0.0.1:3310
+connect = 127.0.0.1:3311
 cert = /etc/stunnel/server-chain.pem
 key = /etc/stunnel/server-key.pem
 CAfile = /etc/stunnel/api-dev.pem
@@ -70,6 +83,10 @@ Dans Render, sur le seul service Back DEV, conserver `NODE_ENV=production`. Ne p
 
 La liste `STUDENT_VERIFICATION_REVIEWER_IDS` reste indépendante. Une liste vide interdit la consultation aux administrateurs. Les droits de l’interface Admin seule ne donnent pas accès aux justificatifs du Back.
 
+Pour le mode à la demande, prévoir sur le Back le même `DEPLOY_ENV` et le même `CLAMAV_AZURE_VM_ID` que sur sa VM. L’identifiant suit la forme `/subscriptions/<guid>/resourceGroups/<groupe>/providers/Microsoft.Compute/virtualMachines/<nom>`. Fournir à Render `CLAMAV_AZURE_TENANT_ID`, `CLAMAV_AZURE_CLIENT_ID` et `CLAMAV_AZURE_CLIENT_SECRET` via les secrets serveur. Limiter l’application Azure au droit [de démarrage](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2025-04-01) `Microsoft.Compute/virtualMachines/start/action` sur cette seule VM. Prévoir la rotation du secret. Sans variable `CLAMAV_AZURE_*` renseignée, le mode local ou permanent existant reste en place. Une configuration partielle bloque le dépôt.
+
+Livrer la route de préparation du Back avant d’activer ce Front. Un ancien Back sans cette route bloque l’envoi côté Front. L’anti-doublon des démarrages s’applique à une seule instance Render. Prévoir une coordination si le nombre d’instances augmente.
+
 ## 3. Vérifier la livraison
 
 Au démarrage, chercher `student_upload_check` dans les journaux du Back. En cas de doute, relancer le contrôle dans l’environnement de l’API compilée.
@@ -78,7 +95,7 @@ Au démarrage, chercher `student_upload_check` dans les journaux du Back. En cas
 node dist/modules/students/verifications/student-verification-readiness.js
 ```
 
-Ce contrôle lit les paramètres du stockage et envoie un texte fictif à l’antivirus. Une sortie 0 et les trois indicateurs à `true` confirment ces deux contrôles. La route `/api/health` vérifie uniquement que l’API répond.
+Ce contrôle lit les paramètres du stockage. Il envoie un texte fictif en mode permanent ou une sonde passive en mode à la demande. Une machine en veille peut donc donner `antivirus: false`. Pour vérifier le service actif, ouvrir le formulaire avec le compte fictif, attendre la disponibilité et relancer ce contrôle. Une sortie 0 et les trois indicateurs à `true` confirment ces deux contrôles. La route `/api/health` vérifie uniquement que l’API répond.
 
 | Indicateur       | En cas de valeur `false`                                                                                        |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -94,9 +111,13 @@ Ensuite, avec des comptes de test autorisés et un PDF fictif, vérifier le parc
 4. Rejouer les pannes sur une instance isolée. Aucun dépôt ne doit réussir si le scanner ou le stockage est indisponible. Après rétablissement, vérifier qu’un nouvel envoi fonctionne.
 5. Simuler une perte de réponse du stockage après envoi. Le Back tente une suppression immédiate et garde une seconde tentative prévue après 15 minutes. Vérifier la suppression effective lorsque la maintenance tourne. Si le service Render est en veille, le traitement attend son réveil.
 
-Le workflow **Quality Check** teste sur GitHub un ClamAV réel avec des certificats temporaires, puis vérifie séparément le parcours sur PostgreSQL avec stockage simulé. Il ne valide pas les accès Render et Supabase.
+Le workflow **Quality Check** teste sur GitHub le relais et un ClamAV réel avec des certificats temporaires, puis vérifie séparément le parcours sur PostgreSQL avec stockage simulé. Les tests simulent les appels Azure et l’écoulement des dix minutes. Ils ne valident pas les accès des hébergeurs.
+
+Pour la recette Azure, partir de la machine désallouée. Ouvrir deux formulaires simultanément, vérifier un seul démarrage, chronométrer le premier dépôt fictif puis un second. Quitter les formulaires. Vérifier que la demande d’arrêt part après dix minutes et contrôler dans Azure que la machine passe réellement à l’état **Désallouée**. Refaire le test après un redémarrage de Render et à la fermeture DEV. Prévoir une alerte indépendante sur la durée de fonctionnement de la VM dans la [#255](https://github.com/SabSab93/epolia-back/issues/255).
 
 ## 4. En cas de panne
+
+Surveiller `scanner_start_failed` côté Render, `scanner_listener_failed` et `scanner_deallocate_failed` côté VM. Les événements `scanner_start_requested` et `scanner_deallocate_requested` indiquent une demande acceptée. Vérifier son résultat dans Azure. La VM redemande sa désallocation chaque minute si elle tourne encore. Si le système ne démarre pas, si le relais plante en boucle ou si Azure refuse l’arrêt, le calcul peut rester facturé. Vérifier les analyses en cours, faire désallouer la machine depuis le portail et contrôler son état avant de rouvrir le service.
 
 Suspendre les nouveaux dépôts en retirant la configuration TLS de l’antivirus après validation. Conserver les accès au stockage pour la suppression des documents existants. Restaurer les réglages précédents ou la version validée de l’API. Ne supprimer ni l’espace privé ni les données. Ne pas annuler de migration. Refaire le contrôle et le dépôt fictif avant réouverture.
 

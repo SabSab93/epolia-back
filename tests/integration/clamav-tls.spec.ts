@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { createConnection } from 'node:net';
 import { createServer } from 'node:tls';
+import { relayScanner, watchScanner } from '@/scanner/host';
 import { config } from '@/config/env';
-import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
+import {
+  pingScanner,
+  scanStudentDocument,
+} from '@/modules/students/verifications/student-verification-antivirus';
 import { jpeg, png, schoolPdf } from '@root/tests/students/document-fixtures';
 
 // Generate independent self-signed test identities in memory, never in the repo.
@@ -50,6 +53,8 @@ check(
     const scanner = identity('localhost');
     const client = identity('api.test');
     let accepted = 0;
+    const watch = watchScanner('prod', jest.fn());
+    const activity = jest.spyOn(watch, 'begin');
     const gateway = createServer(
       {
         ...scanner,
@@ -59,16 +64,12 @@ check(
       },
       (socket) => {
         accepted++;
-        const upstream = createConnection({ host: '127.0.0.1', port: 3310 });
-        socket.on('error', () => upstream.destroy());
-        upstream.on('error', () => socket.destroy());
-        socket.on('close', () => upstream.destroy());
-        socket.pipe(upstream).pipe(socket);
+        relayScanner(socket, watch);
       },
     );
-    gateway.listen(0, 'localhost');
-    await once(gateway, 'listening');
     try {
+      gateway.listen(0, 'localhost');
+      await once(gateway, 'listening');
       const address = gateway.address();
       if (!address || typeof address === 'string')
         throw new Error('Missing test gateway');
@@ -95,13 +96,19 @@ check(
       expect(accepted).toBe(0);
       config.clamavCert = client.cert;
       config.clamavKey = client.key;
+      await expect(pingScanner(false)).resolves.toBe(true);
+      expect(activity).not.toHaveBeenCalled();
+      await expect(pingScanner(true)).resolves.toBe(true);
+      expect(activity).toHaveBeenCalledTimes(1);
       for (const file of [document, jpeg, png]) {
         await expect(scanStudentDocument(file)).resolves.toBe('CLEAN');
       }
-      expect(accepted).toBe(3);
+      expect(accepted).toBe(5);
+      expect(activity).toHaveBeenCalledTimes(4);
     } finally {
       jest.restoreAllMocks();
-      gateway.close();
+      watch.close();
+      await new Promise<void>((resolve) => gateway.close(() => resolve()));
     }
   },
   45000,

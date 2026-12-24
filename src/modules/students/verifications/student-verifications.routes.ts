@@ -23,7 +23,12 @@ import {
 } from '@/modules/students/educations/student-education-change';
 import { lockStudentProfile } from '@/modules/students/eligibility';
 import { AppError } from '@/errors/app-error';
-import { studentDocumentRateLimit } from '@/middlewares/rate-limit.middleware';
+import {
+  scannerWakeRateLimit,
+  scannerStudentRateLimit,
+  studentDocumentRateLimit,
+} from '@/middlewares/rate-limit.middleware';
+import { prepareScanner } from './student-verification-scanner';
 import { logAdminAction } from '@/modules/admin-users/admin-audit';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import {
@@ -251,20 +256,51 @@ function boundedUpload(handle: RequestHandler): RequestHandler {
   };
 }
 
+function requireDocumentStorage() {
+  if (!verificationStorageConfigured()) {
+    throw new AppError(
+      503,
+      'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+      'Private storage is not configured',
+    );
+  }
+}
+
+const scannerStatus: RequestHandler = async (request, response) => {
+  requireStudent(response);
+  requireDocumentStorage();
+  const status = await prepareScanner(request.method === 'POST');
+  response.set('Cache-Control', 'private, no-store');
+  response.status(status === 'ready' ? 200 : 202).json({ status });
+};
+
+studentVerificationsRouter.post(
+  '/student-verifications/prepare',
+  requireAuth,
+  scannerWakeRateLimit,
+  scannerStudentRateLimit,
+  scannerStatus,
+);
+studentVerificationsRouter.get(
+  '/student-verifications/prepare',
+  requireAuth,
+  scannerStatus,
+);
+
 studentVerificationsRouter.post(
   '/student-verifications',
   requireAuth,
   studentDocumentRateLimit,
-  (request, response, next) => {
+  async (request, response, next) => {
     requireStudent(response);
     studentDocumentType(request.get('Content-Type'));
-    if (!verificationStorageConfigured()) {
+    requireDocumentStorage();
+    if ((await prepareScanner(false)) !== 'ready')
       throw new AppError(
         503,
-        'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
-        'Private storage is not configured',
+        'STUDENT_DOCUMENT_SCAN_STARTING',
+        'Scanner is starting',
       );
-    }
     next();
   },
   boundedUpload(async (request, response) => {

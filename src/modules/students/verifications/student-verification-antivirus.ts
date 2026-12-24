@@ -52,6 +52,16 @@ export async function scanStudentDocument(
   if (document.length === 0 || document.length > maxStudentDocumentSize) {
     return 'UNAVAILABLE';
   }
+  const result = await exchange(document);
+  if (result === 'stream: OK') return 'CLEAN';
+  return /^stream: [^\r\n]+ FOUND$/.test(result) ? 'DETECTED' : 'UNAVAILABLE';
+}
+
+export async function pingScanner(activity: boolean) {
+  return (await exchange(activity ? 'zWAKE\0' : 'zPING\0')) === 'PONG';
+}
+
+async function exchange(document: Buffer | string): Promise<string> {
   let scanner: ReturnType<typeof openScanner>;
   try {
     scanner = openScanner();
@@ -66,9 +76,12 @@ export async function scanStudentDocument(
     let bytes = 0;
     let finished = false;
     let sent = false;
-    const deadline = setTimeout(() => finish('UNAVAILABLE'), scanTimeoutMs);
+    const deadline = setTimeout(
+      () => finish('UNAVAILABLE'),
+      typeof document === 'string' ? 2000 : scanTimeoutMs,
+    );
 
-    function finish(verdict: StudentDocumentVerdict) {
+    function finish(verdict: string) {
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
@@ -80,6 +93,13 @@ export async function scanStudentDocument(
     connection.once('close', () => finish('UNAVAILABLE'));
     connection.once(ready, () => {
       if (finished) return;
+      if (typeof document === 'string') {
+        connection.write(document, (error) => {
+          if (error) return finish('UNAVAILABLE');
+          sent = true;
+        });
+        return;
+      }
       const size = Buffer.alloc(4);
       size.writeUInt32BE(document.length);
       connection.cork();
@@ -106,14 +126,7 @@ export async function scanStudentDocument(
         finish('UNAVAILABLE');
         return;
       }
-      const result = reply.toString('utf8', 0, terminator);
-      if (result === 'stream: OK') {
-        finish('CLEAN');
-        return;
-      }
-      finish(
-        /^stream: [^\r\n]+ FOUND$/.test(result) ? 'DETECTED' : 'UNAVAILABLE',
-      );
+      finish(reply.toString('utf8', 0, terminator));
     });
   });
 }
