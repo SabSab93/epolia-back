@@ -63,6 +63,27 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+it('waits for a hosted scanner even when automatic wake is not configured', async () => {
+  delete process.env.CLAMAV_AZURE_WAKE_KEY;
+  jest.replaceProperty(config, 'nodeEnv', 'production');
+  await expect(prepareScanner(true)).rejects.toMatchObject({
+    status: 503,
+    code: 'STUDENT_DOCUMENT_SCAN_UNAVAILABLE',
+  });
+  probes.mockResolvedValueOnce(true);
+  await expect(prepareScanner(false)).resolves.toBe('ready');
+  expect(probes.mock.calls).toEqual([[false], [false]]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('keeps the existing local upload path without a cloud wake request', async () => {
+  delete process.env.CLAMAV_AZURE_WAKE_KEY;
+  jest.replaceProperty(config, 'nodeEnv', 'development');
+  await expect(prepareScanner(true)).resolves.toBe('ready');
+  expect(probes).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('never wakes or sends a scan during API startup or polling', async () => {
   await expect(checkStudentUploads()).resolves.toBe(false);
   await expect(prepareScanner(false)).resolves.toBe('starting');

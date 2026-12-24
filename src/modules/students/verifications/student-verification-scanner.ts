@@ -60,8 +60,13 @@ async function startOnce() {
 }
 
 export async function prepareScanner(activity: boolean) {
-  // Existing local and always-on deployments still scan every document.
-  if (!onDemandScanner()) return 'ready';
+  if (!onDemandScanner()) {
+    // Render also uses production mode in DEV. Never announce an unverified scanner.
+    if (config.nodeEnv === 'production' && !(await pingScanner(false))) {
+      throw unavailable();
+    }
+    return 'ready';
+  }
   checkWindow();
   if (
     !config.clamavHost ||
