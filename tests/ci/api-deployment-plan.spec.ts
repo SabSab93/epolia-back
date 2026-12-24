@@ -226,12 +226,92 @@ it.each(['test-photo', 'test-223-rc0', 'v2.3.4-rc1'])(
   },
 );
 
+it.each(['git', 'image'])(
+  'prepares only the tested Render %s reference',
+  (source) => {
+    if (source === 'git') {
+      scenario({
+        render: {
+          source,
+          status: 201,
+          body: { id: 'dep-simulation', commit: { id: candidate } },
+        },
+      });
+    }
+    const canary = {
+      RENDER_DEV_DEPLOY_HOOK_URL: 'https://private-marker.invalid',
+      RENDER_API_KEY: 'private-marker',
+    };
+    expect(run('plan', undefined, canary)).toBe(0);
+    const { render } = JSON.parse(readFileSync(plan, 'utf8'));
+    expect(render.service).toBe('epolia-api-dev');
+    expect(render.method).toBe('POST');
+    if (source === 'git') {
+      expect(render.via).toBe('api');
+      expect(render.body).toEqual({ commitId: candidate });
+      expect(render.query).toBeUndefined();
+    } else {
+      expect(render.via).toBe('hook');
+      expect([...new URLSearchParams(render.query)]).toEqual([
+        ['imgURL', image],
+      ]);
+      expect(render.body).toBeUndefined();
+    }
+    expect(readFileSync(plan, 'utf8')).not.toContain('private-marker');
+    expect(run('apply', undefined, canary)).toBe(0);
+    const report = readFileSync(summary, 'utf8');
+    expect(report).toContain('Simulated Render start');
+    expect(report).toContain('Verified simulated release');
+  },
+);
+
+it.each([
+  { source: 'git', status: 202 },
+  { source: 'git', status: 401 },
+  { source: 'git', status: 201, body: {} },
+  { source: 'git', status: 201, body: { id: 'dep-demo' } },
+  {
+    source: 'git',
+    status: 201,
+    body: { id: 'dep-demo', commit: { id: 'other' } },
+  },
+  { source: 'image', status: 202 },
+  { source: 'image', status: 200, body: {} },
+  { source: 'image', status: 200, body: { deploy: { id: 'private-marker' } } },
+])(
+  'never counts a queued or unconfirmed Render request as served %p',
+  (response) => {
+    scenario({ render: response });
+    expect(run('plan')).toBe(0);
+    expect(run('apply')).toBe(1);
+    const report = readFileSync(summary, 'utf8');
+    expect(report).toContain('failed during Render request');
+    expect(report).not.toContain('Simulated migration');
+    expect(existsSync(deployed)).toBe(false);
+  },
+);
+
+it('blocks unknown Render sources, changed sources and stale DEV plans', () => {
+  scenario({ render: { source: 'unknown' } });
+  expect(run('plan')).toBe(1);
+  baseline();
+  expect(run('plan')).toBe(0);
+  expect(run('apply', undefined, { GITHUB_RUN_ATTEMPT: '2' })).toBe(1);
+  expect(run('apply', undefined, { GITHUB_RUN_ID: '401' })).toBe(1);
+  scenario({
+    render: { source: 'git', status: 201, body: { id: 'dep-demo' } },
+  });
+  expect(run('apply')).toBe(1);
+  expect(existsSync(deployed)).toBe(false);
+});
+
 it('plans a stable push automatically but cannot apply it without approval', () => {
   expect(
     run('plan', 'v2.3.4', { GITHUB_EVENT_NAME: 'workflow_dispatch' }),
   ).toBe(1);
   expect(run('plan', 'v2.3.4', { GITHUB_REF: 'refs/heads/main' })).toBe(1);
   expect(run('plan', 'v2.3.4')).toBe(0);
+  expect(readFileSync(summary, 'utf8')).not.toContain('epolia-api-dev');
   expect(run('apply', 'v2.3.4')).toBe(1);
 });
 
@@ -572,16 +652,23 @@ it('allows different compatible versions on the two sites', () => {
   expect(readFileSync(summary, 'utf8')).toContain('Front PP 0.2.0');
 });
 
-it('rejects a verified result from a previous or missing plan', () => {
-  expect(run('plan')).toBe(0);
-  expect(run('apply')).toBe(0);
-  rmSync(plan);
-  expect(client('test', 'DEV', '0.3.0', '--after-api').status).toBe(1);
-  expect(run('plan', 'test-223-rc0', { GITHUB_RUN_NUMBER: '43' })).toBe(0);
-  const result = client('test', 'DEV', '0.3.0', '--after-api');
-  expect(result.status).toBe(1);
-  expect(result.report).toContain('matching this plan');
-});
+it.each([
+  { GITHUB_RUN_NUMBER: '43' },
+  { GITHUB_RUN_ID: '401' },
+  { GITHUB_RUN_ATTEMPT: '2' },
+])(
+  'rejects a verified result from a missing plan or a different run or attempt %p',
+  (retry) => {
+    expect(run('plan')).toBe(0);
+    expect(run('apply')).toBe(0);
+    rmSync(plan);
+    expect(client('test', 'DEV', '0.3.0', '--after-api').status).toBe(1);
+    expect(run('plan', 'test-223-rc0', retry)).toBe(0);
+    const result = client('test', 'DEV', '0.3.0', '--after-api');
+    expect(result.status).toBe(1);
+    expect(result.report).toContain('matching this plan');
+  },
+);
 
 it('requires the new API to be verified before a dependent client', () => {
   expect(client('test', 'DEV', '0.3.0').status).toBe(1);

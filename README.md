@@ -196,6 +196,8 @@ Le résumé GitHub Actions associe le tag, le commit et la référence immuable 
 
 ### Simuler la livraison de l’API
 
+Sur une PR qui modifie la livraison, ouvrir **Quality Check → Simulate a DEV tag through Plan and Apply**. GitHub construit l’image sur le runner et simule le tag dans un dépôt temporaire. Aucune publication dans GHCR, aucun appel à Render ni à Supabase.
+
 Pousser un seul tag à la fois sur un commit qui contient le workflow. Dans **Deployment**, la même exécution contrôle le tag, lance **Tests / quality**, **Build Docker**, **Execute Plan** et **Execute Apply**. La publication ou réutilisation de l’image dans GHCR est réelle. La livraison reste simulée.
 
 - Un tag de test ou une version candidate lance Apply automatiquement sur la cible DEV.
@@ -209,7 +211,14 @@ Les [données de simulation](tests/ci/fixtures/api-deployments.json) représente
 
 En DEV, la simulation vérifie la cible, l’ordre des envois et la compatibilité des clients. Elle simule les migrations approuvées avant la bascule vers l’image identifiée par son digest. Une image déjà en place est vérifiée sans seconde bascule. Les réponses simulées couvrent la version servie, `GET /api/health`, `GET /api/student-profiles` et `GET /api/auth/me` pour un compte fictif. Le résumé conserve la référence précédente et indique l’étape en échec. Le retour arrière reste manuel.
 
-GitHub met les simulations en file par cible. Chaque exécution démarre avec un dernier numéro de livraison fictif (`lastRun`). Les essais de doublons et de livraisons tardives restent isolés. Avant l’activation réelle, il faudra relire l’état partagé entre exécutions et vérifier que Render ne déploie pas déjà automatiquement.
+En DEV, **Execute Plan** prépare une demande fictive pour `epolia-api-dev`. Les tests couvrent les deux modes sans contacter Render.
+
+- Pour un service lié à Git, la simulation utilise [l’API Render avec `commitId`](https://api-docs.render.com/reference/create-deploy). **Ne pas utiliser le Deploy Hook avec `ref` pendant la transition.** [Render désactiverait les déploiements automatiques de `main`](https://render.com/docs/deploys#effect-on-automatic-deploys).
+- Pour une image Docker préconstruite, la simulation utilise le [Deploy Hook avec `imgURL`](https://render.com/docs/deploy-hooks#deploying-from-an-image-registry) et le digest vérifié.
+
+Une demande en attente ou sans identifiant bloque la simulation avant les migrations. Un démarrage accepté exige encore de vérifier la version et la santé de l’API.
+
+Les tags `test-*` et les versions candidates partagent la file DEV. GitHub bloque une relance si une exécution plus récente y a déjà réussi. Cet historique de simulation ne garantit pas la version réellement servie par Render. Avant activation, confirmer le mode du service avec Mélissa et vérifier les déploiements automatiques de `main`.
 
 ### Vérifier une livraison indépendante
 
