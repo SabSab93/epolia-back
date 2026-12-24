@@ -15,6 +15,8 @@ describe('Environment configuration', () => {
     process.env = { ...originalEnv };
     delete process.env.NODE_ENV;
     delete process.env.DEPLOY_ENV;
+    delete process.env.CLAMAV_AZURE_VM_ID;
+    delete process.env.CLAMAV_AZURE_WAKE_KEY;
     delete process.env.JWT_SECRET;
     delete process.env.CORS_ORIGIN;
     delete process.env.PORT;
@@ -220,6 +222,7 @@ describe('Environment configuration', () => {
       { CORS_ORIGIN: 'https://127.0.0.1', PASSWORD_RESET_ORIGIN: '' },
       { CORS_ORIGIN: 'https://*.vercel.app', PASSWORD_RESET_ORIGIN: '' },
       { PASSWORD_RESET_ORIGIN: 'https://epolia-pp.vercel.app' },
+      { CLAMAV_AZURE_WAKE_KEY: 'test-only' },
       {
         CLAMAV_AZURE_VM_ID:
           '/subscriptions/test/resourceGroups/rg-epolia-av-dev/providers/Microsoft.Compute/virtualMachines/scanner',

@@ -1,6 +1,8 @@
 import { remainingWindow } from './schedule';
 
 const management = 'https://management.azure.com';
+// Keep the DEV subscription key bound to one HTTPS destination.
+const devWakeUrl = 'https://epolia-av-dev-wake.azure-api.net/scanner/wake';
 const id = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const vmPath =
   /^\/subscriptions\/([^/]+)\/resourceGroups\/[\w-]+\/providers\/Microsoft\.Compute\/virtualMachines\/[\w-]+$/i;
@@ -13,10 +15,22 @@ function machine() {
 }
 
 export function startConfigured() {
+  const env = process.env;
+  if (env.DEPLOY_ENV === 'dev') {
+    return Boolean(
+      env.CLAMAV_AZURE_WAKE_KEY?.trim() &&
+      !env.CLAMAV_AZURE_VM_ID &&
+      !env.CLAMAV_AZURE_TENANT_ID &&
+      !env.CLAMAV_AZURE_CLIENT_ID &&
+      !env.CLAMAV_AZURE_CLIENT_SECRET,
+    );
+  }
   return Boolean(
-    id.test(process.env.CLAMAV_AZURE_TENANT_ID ?? '') &&
-    id.test(process.env.CLAMAV_AZURE_CLIENT_ID ?? '') &&
-    process.env.CLAMAV_AZURE_CLIENT_SECRET?.trim() &&
+    env.DEPLOY_ENV === 'prod' &&
+    !env.CLAMAV_AZURE_WAKE_KEY &&
+    id.test(env.CLAMAV_AZURE_TENANT_ID ?? '') &&
+    id.test(env.CLAMAV_AZURE_CLIENT_ID ?? '') &&
+    env.CLAMAV_AZURE_CLIENT_SECRET?.trim() &&
     machine(),
   );
 }
@@ -35,15 +49,28 @@ async function token(url: string, options: RequestInit) {
 }
 
 export async function requestPower(action: 'start' | 'deallocate') {
-  const vm = machine();
-  if (!vm) throw new Error('Invalid scanner VM');
-  const endpoint = vm + '/' + action + '?api-version=2025-04-01';
   const env = process.env;
   const starting = action === 'start';
   if (starting && (!startConfigured() || !remainingWindow(env.DEPLOY_ENV)))
     throw new Error('Scanner start disabled');
 
-  // Render can only start this VM. Only the VM uses its managed identity.
+  if (starting && env.DEPLOY_ENV === 'dev') {
+    const response = await fetch(devWakeUrl, {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': env.CLAMAV_AZURE_WAKE_KEY!.trim(),
+      },
+      signal: AbortSignal.timeout(12_000),
+      redirect: 'error',
+    });
+    if (response.status !== 202) throw new Error('Scanner wake request failed');
+    return;
+  }
+
+  // Only the VM uses its own managed identity to deallocate itself.
+  const vm = machine();
+  if (!vm) throw new Error('Invalid scanner VM');
+  const endpoint = vm + '/' + action + '?api-version=2025-04-01';
   const accessToken = starting
     ? await token(
         'https://login.microsoftonline.com/' +
@@ -65,8 +92,6 @@ export async function requestPower(action: 'start' | 'deallocate') {
         { headers: { Metadata: 'true' } },
       );
 
-  if (starting && !remainingWindow(env.DEPLOY_ENV))
-    throw new Error('Scanner window closed');
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken },

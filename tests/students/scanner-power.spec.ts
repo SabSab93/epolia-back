@@ -16,17 +16,26 @@ const vm =
   guid +
   '/resourceGroups/test/providers/Microsoft.Compute/virtualMachines/scanner-test';
 const arm = 'https://management.azure.com' + vm;
+const wake = 'https://epolia-av-dev-wake.azure-api.net/scanner/wake';
 const probes = jest.mocked(pingScanner);
 
-beforeEach(() => {
-  jest.useFakeTimers({ now: new Date('2026-12-24T11:00:00Z') });
-  jest.replaceProperty(process, 'env', {
-    ...process.env,
-    DEPLOY_ENV: 'dev',
+function useProductionCredentials() {
+  delete process.env.CLAMAV_AZURE_WAKE_KEY;
+  Object.assign(process.env, {
+    DEPLOY_ENV: 'prod',
     CLAMAV_AZURE_TENANT_ID: guid,
     CLAMAV_AZURE_CLIENT_ID: guid,
     CLAMAV_AZURE_CLIENT_SECRET: 'test-only',
     CLAMAV_AZURE_VM_ID: vm,
+  });
+}
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date('2026-12-24T11:00:00Z') });
+  jest.replaceProperty(process, 'env', {
+    NODE_ENV: 'test',
+    DEPLOY_ENV: 'dev',
+    CLAMAV_AZURE_WAKE_KEY: 'test-wake-key',
   });
   for (const field of [
     'clamavHost',
@@ -43,7 +52,7 @@ beforeEach(() => {
   jest
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (url) =>
-      String(url).startsWith(arm)
+      url === wake || String(url).startsWith(arm)
         ? new Response(null, { status: 202 })
         : Response.json({ access_token: 'test-only' }),
     );
@@ -70,6 +79,8 @@ it('rejects off-hours, unknown targets, partial credentials and malformed VM pat
   process.env.DEPLOY_ENV = 'pp';
   await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
   process.env.DEPLOY_ENV = 'prod';
+  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
+  useProductionCredentials();
   process.env.CLAMAV_AZURE_VM_ID = vm + '/other?query';
   await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
   process.env.CLAMAV_AZURE_VM_ID = vm;
@@ -82,6 +93,48 @@ it('rejects off-hours, unknown targets, partial credentials and malformed VM pat
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('rejects mixed credentials and never retries DEV via an app registration', async () => {
+  useProductionCredentials();
+  process.env.CLAMAV_AZURE_WAKE_KEY = 'test-wake-key';
+  await expect(requestPower('start')).rejects.toThrow('start disabled');
+  process.env.DEPLOY_ENV = 'dev';
+  await expect(requestPower('start')).rejects.toThrow('start disabled');
+  delete process.env.CLAMAV_AZURE_WAKE_KEY;
+  await expect(requestPower('start')).rejects.toThrow('start disabled');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('does not request a wake if DEV closes during the scanner probe', async () => {
+  jest.setSystemTime(new Date('2026-12-24T19:59:59Z'));
+  probes.mockImplementationOnce(async () => {
+    jest.setSystemTime(new Date('2026-12-24T20:00:00Z'));
+    return false;
+  });
+  await expect(prepareScanner(true)).rejects.toMatchObject({
+    code: 'STUDENT_DOCUMENT_CLOSED',
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('refuses a blank gateway key before contacting the scanner', async () => {
+  process.env.CLAMAV_AZURE_WAKE_KEY = '   ';
+  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
+  expect(probes).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([200, 302, 400, 401, 403, 429, 503])(
+  'only accepts the DEV gateway acknowledgement, refusing HTTP %i',
+  async (status) => {
+    jest
+      .mocked(fetch)
+      .mockResolvedValueOnce(new Response('private', { status }));
+    await expect(requestPower('start')).rejects.toThrow('wake request failed');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(console.error).not.toHaveBeenCalled();
+  },
+);
+
 it('coalesces cold starts, waits for ClamAV and safely throttles failed starts', async () => {
   const outputs = await Promise.all([
     prepareScanner(true),
@@ -89,6 +142,36 @@ it('coalesces cold starts, waits for ClamAV and safely throttles failed starts',
   ]);
   expect(outputs).toEqual(['starting', 'starting']);
   await expect(prepareScanner(true)).resolves.toBe('starting');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(wake, {
+    method: 'POST',
+    headers: { 'Ocp-Apim-Subscription-Key': 'test-wake-key' },
+    redirect: 'error',
+    signal: expect.any(AbortSignal),
+  });
+  probes.mockResolvedValueOnce(true);
+  await expect(prepareScanner(false)).resolves.toBe('ready');
+  await jest.advanceTimersByTimeAsync(180_000);
+  jest
+    .mocked(fetch)
+    .mockResolvedValueOnce(new Response('confidential', { status: 403 }));
+  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
+  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(console.error).toHaveBeenCalledWith(
+    '{"event":"scanner_start_failed"}',
+  );
+  await jest.advanceTimersByTimeAsync(30_000);
+  await expect(prepareScanner(true)).resolves.toBe('starting');
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it('keeps the existing PROD simulation independent of the DEV gateway at night', async () => {
+  jest.setSystemTime(new Date('2026-12-24T20:00:00Z'));
+  await expect(requestPower('start')).rejects.toThrow('start disabled');
+  expect(fetch).not.toHaveBeenCalled();
+  useProductionCredentials();
+  await requestPower('start');
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenNthCalledWith(
     1,
@@ -104,38 +187,11 @@ it('coalesces cold starts, waits for ClamAV and safely throttles failed starts',
       redirect: 'error',
     }),
   );
-  probes.mockResolvedValueOnce(true);
-  await expect(prepareScanner(false)).resolves.toBe('ready');
-  await jest.advanceTimersByTimeAsync(180_000);
-  jest
-    .mocked(fetch)
-    .mockResolvedValueOnce(new Response('confidential', { status: 403 }));
-  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
-  await expect(prepareScanner(true)).rejects.toMatchObject({ status: 503 });
-  expect(fetch).toHaveBeenCalledTimes(3);
-  expect(console.error).toHaveBeenCalledWith(
-    '{"event":"scanner_start_failed"}',
-  );
-  await jest.advanceTimersByTimeAsync(30_000);
-  await expect(prepareScanner(true)).resolves.toBe('starting');
-  expect(fetch).toHaveBeenCalledTimes(5);
-});
-
-it('allows PROD at night and refuses a late DEV start after token acquisition', async () => {
-  jest.setSystemTime(new Date('2026-12-24T19:59:59Z'));
-  jest.mocked(fetch).mockImplementationOnce(async () => {
-    jest.setSystemTime(new Date('2026-12-24T20:00:00Z'));
-    return Response.json({ access_token: 'test' });
-  });
-  await expect(requestPower('start')).rejects.toThrow('window closed');
-  expect(fetch).toHaveBeenCalledTimes(1);
-  process.env.DEPLOY_ENV = 'prod';
-  await requestPower('start');
-  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it('requests deallocation through the VM identity without the API credentials', async () => {
-  delete process.env.CLAMAV_AZURE_CLIENT_SECRET;
+  delete process.env.CLAMAV_AZURE_WAKE_KEY;
+  process.env.CLAMAV_AZURE_VM_ID = vm;
   await requestPower('deallocate');
   expect(fetch).toHaveBeenNthCalledWith(
     1,

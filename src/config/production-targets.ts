@@ -44,7 +44,10 @@ export function checkDeploymentTargets(env: NodeJS.ProcessEnv) {
     throw new Error('PROD requires its dedicated scanner host');
   }
   const vm = env.CLAMAV_AZURE_VM_ID?.toLowerCase();
-  if (vm?.includes('/resourcegroups/rg-epolia-av-dev/')) {
+  if (
+    env.CLAMAV_AZURE_WAKE_KEY ||
+    vm?.includes('/resourcegroups/rg-epolia-av-dev/')
+  ) {
     throw new Error('PROD cannot use the DEV scanner');
   }
 

@@ -87,7 +87,21 @@ Dans Render, sur le seul service Back DEV, conserver `NODE_ENV=production`. Ne p
 
 La liste `STUDENT_VERIFICATION_REVIEWER_IDS` reste indépendante. Une liste vide interdit la consultation aux administrateurs. Les droits de l’interface Admin seule ne donnent pas accès aux justificatifs du Back.
 
-Pour le mode à la demande, prévoir sur le Back le même `DEPLOY_ENV` et le même `CLAMAV_AZURE_VM_ID` que sur sa VM. L’identifiant suit la forme `/subscriptions/<guid>/resourceGroups/<groupe>/providers/Microsoft.Compute/virtualMachines/<nom>`. Fournir à Render `CLAMAV_AZURE_TENANT_ID`, `CLAMAV_AZURE_CLIENT_ID` et `CLAMAV_AZURE_CLIENT_SECRET` via les secrets serveur. Limiter l’application Azure au droit [de démarrage](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2025-04-01) `Microsoft.Compute/virtualMachines/start/action` sur cette seule VM. Prévoir la rotation du secret. Sans variable `CLAMAV_AZURE_*` renseignée, le mode local ou permanent existant reste en place. Une configuration partielle bloque le dépôt.
+### Réveil en DEV
+
+Le Back envoie un `POST /scanner/wake` vide à Azure API Management, en Allemagne Centre-Ouest. L’identité de la passerelle peut uniquement [démarrer la VM](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/start?view=rest-compute-2025-04-01) antivirus DEV en Autriche. Les fichiers suivent la connexion TLS séparée vers l’antivirus. La VM conserve son propre droit d’arrêt.
+
+Après validation, limiter les appels aux plages sortantes de Render et créer un [abonnement API](https://learn.microsoft.com/fr-fr/azure/api-management/api-management-subscriptions) réservé à cette seule opération. Sur le Back DEV, définir `DEPLOY_ENV=dev` et le secret `CLAMAV_AZURE_WAKE_KEY` avec la clé dédiée. Ne jamais copier la clé globale de la console de test. L’identifiant de VM reste sur la machine. Retirer les anciens identifiants d’application du Back DEV avant activation. Le mode à la demande refuse de mélanger les deux configurations.
+
+Dans le portail Azure, ouvrir **Gestion des API → epolia-av-dev-wake → API → Epolia DEV antivirus → Test → Wake antivirus**. Une commande valide consomme du crédit de calcul si elle réveille la VM. Laisser le corps et les paramètres vides. Vérifier ensuite **Machines virtuelles → epolia-av-dev → Journal d’activité**. Le démarrage doit provenir de la passerelle et la désallocation de la VM elle-même.
+
+| Réponse de la passerelle | Action |
+| --- | --- |
+| 202 | Attendre la réponse de ClamAV avant tout envoi. |
+| 400 ou 401 | Vérifier le format vide de la demande puis la clé du serveur, sans la journaliser. |
+| 403 | Vérifier la plage de 8 h à 21 h à Paris et les adresses autorisées. |
+| 429 | Une commande vient de passer. Vérifier l’état du scanner et attendre trois minutes avant une nouvelle demande. |
+| 503 | Vérifier le journal Azure et le droit de démarrage de la passerelle. Maintenir le dépôt bloqué. |
 
 Livrer la route de préparation du Back avant d’activer ce Front. Un ancien Back sans cette route bloque l’envoi côté Front. L’anti-doublon des démarrages s’applique à une seule instance Render. Prévoir une coordination si le nombre d’instances augmente.
 
@@ -135,6 +149,8 @@ Lors de l’ouverture, après validation des deux projets et des accès, contrô
 2. Garder `PRISMA_MIGRATE_ON_START=false` en PROD. Vérifier l’historique des migrations avant le démarrage. L’API peut fonctionner sans identifiants de migration et avec le dépôt de justificatifs fermé.
 3. En PROD, vérifier le nom DNS de la passerelle dans Azure avant de renseigner la valeur attendue `PROD_SCANNER_HOST`. Le Back refuse un `CLAMAV_TLS_HOST` différent ainsi que la VM du groupe DEV. Faire vérifier indépendamment les certificats, les permissions et le groupe de ressources PROD.
 4. Réserver `CORS_ORIGIN` aux origines HTTPS du site PROD et `PASSWORD_RESET_ORIGIN` à l’une d’elles. Valider le nouveau domaine du Front et l’API dédiée avant de remplacer la simulation. Les règles actuelles du Front bloquent une publication réelle en PROD.
+
+La simulation PROD conserve un appel direct avec `CLAMAV_AZURE_TENANT_ID`, `CLAMAV_AZURE_CLIENT_ID`, `CLAMAV_AZURE_CLIENT_SECRET` et `CLAMAV_AZURE_VM_ID` fictifs. Le Back PROD refuse la clé de réveil DEV. Valider un mécanisme dédié à la PROD avant toute mise en service.
 
 ### Recette avant ouverture
 
