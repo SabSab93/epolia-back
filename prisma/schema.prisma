@@ -744,12 +744,28 @@ model StudentVerification {
   student    StudentProfile @relation(fields: [studentId], references: [userId], onDelete: Cascade)
   education  StudentEducation? @relation(fields: [educationId], references: [id], onDelete: SetNull)
   reviewedBy User?          @relation("VerificationReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  internalActions StudentRecordAction[]
 
   @@index([studentId])
   @@index([status])
   @@index([reviewedByUserId])
   @@index([status, reminderOn])
   @@map("student_verifications")
+}
+
+// The actor belongs to the separate Admin database, never to public.users.
+model StudentRecordAction {
+  requestId      String   @id @map("request_id") @db.Uuid
+  verificationId String   @map("verification_id") @db.Uuid
+  actorId        String   @map("actor_id") @db.Uuid
+  action         String
+  corrections    Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  verification StudentVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+
+  @@index([verificationId])
+  @@map("student_record_actions")
 }
 
 model StudentVerificationObjectCleanup {
