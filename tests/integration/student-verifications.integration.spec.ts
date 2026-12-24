@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { jpeg, png, schoolPdf } from '@root/tests/students/document-fixtures';
 import { AccountStatus, UserRole, VerificationStatus } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
@@ -32,7 +33,7 @@ const describeDatabase = process.env.CATALOG_TEST_DATABASE_URL
 const ownPath = '/api/student-verifications/me';
 const adminPath = '/api/admin/student-verifications';
 const submitPath = '/api/student-verifications';
-const document = Buffer.from('%PDF-1.7\nTest fixture.\n%%EOF');
+const document = schoolPdf();
 const today = parisDate(new Date());
 const defaultDates = {
   validFrom: dateOnly(today),
@@ -50,6 +51,7 @@ const defaultDates = {
 describeDatabase('Student verification decisions', () => {
   const accounts: string[] = [];
   const objects = new Map<string, Buffer>();
+  const uploadedKeys = new Set<string>();
   const reviewerIds = new Set<string>();
   const trustProxy = app.get('trust proxy');
   let uploadClient = 0;
@@ -110,13 +112,14 @@ describeDatabase('Student verification decisions', () => {
     authorization: string,
     educationId: string,
     bytes = document,
+    type = 'application/pdf',
   ) {
     return request(app)
       .post(submitPath)
       .query({ educationId, ...defaultDates })
       .set('Authorization', authorization)
       .set('X-Forwarded-For', '192.0.2.' + uploadClient)
-      .set('Content-Type', 'application/pdf')
+      .set('Content-Type', type)
       .send(bytes);
   }
 
@@ -164,6 +167,7 @@ describeDatabase('Student verification decisions', () => {
       }
       const key = path.slice(path.indexOf('/proofs/') + 1);
       if (options?.method === 'POST') {
+        uploadedKeys.add(key);
         const body = options.body as Uint8Array;
         objects.set(key, Buffer.from(body));
         return Response.json({});
@@ -178,13 +182,14 @@ describeDatabase('Student verification decisions', () => {
   afterEach(async () => {
     const userIds = accounts.splice(0);
     await prisma.studentVerificationObjectCleanup.deleteMany({
-      where: { storageKey: { in: [...objects.keys()] } },
+      where: { storageKey: { in: [...objects.keys(), ...uploadedKeys] } },
     });
     await prisma.adminAuditLog.deleteMany({
       where: { adminUserId: { in: userIds } },
     });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     objects.clear();
+    uploadedKeys.clear();
     jest.restoreAllMocks();
   });
 
@@ -997,6 +1002,40 @@ describeDatabase('Student verification decisions', () => {
     ).toBe(0);
   });
 
+  it.each([
+    ['image/jpeg', jpeg, '.jpg'],
+    ['image/png', png, '.png'],
+  ] as const)(
+    'stores only the scanned %s bytes',
+    async (type, image, extension) => {
+      const student = await createAccount(UserRole.STUDENT);
+      const education = await prisma.studentEducation.create({
+        data: { studentId: student.id, title: 'Test course' },
+      });
+      await upload(student.authorization, education.id, image, type).expect(
+        201,
+      );
+      expect(scanStudentDocument).toHaveBeenCalledWith(image);
+      expect([...objects.values()]).toEqual([image]);
+      expect([...objects.keys()][0].endsWith(extension)).toBe(true);
+    },
+  );
+
+  it('does not reserve, write or delete an object when the bucket is incompatible', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Test course' },
+    });
+    const before = await prisma.studentVerificationObjectCleanup.count();
+    jest
+      .mocked(globalThis.fetch)
+      .mockResolvedValueOnce(Response.json({ public: true }));
+    await upload(student.authorization, education.id).expect(503);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(await prisma.studentVerificationObjectCleanup.count()).toBe(before);
+    expect(objects.size).toBe(0);
+  });
+
   it('removes an uploaded object if the storage acknowledgement is lost and allows retry', async () => {
     const student = await createAccount(UserRole.STUDENT);
     const education = await prisma.studentEducation.create({
@@ -1028,6 +1067,75 @@ describeDatabase('Student verification decisions', () => {
         where: { studentId: student.id },
       }),
     ).toBe(1);
+  });
+
+  it('removes a late storage write on the second pass without touching a retry', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Test course' },
+    });
+    const storage = jest.mocked(globalThis.fetch);
+    const handle = storage.getMockImplementation()!;
+    let lateWrite: () => Promise<Response>;
+    storage
+      .mockImplementationOnce(handle)
+      .mockImplementationOnce(async (url, options) => {
+        lateWrite = () => handle(url, options);
+        throw new Error('Storage timed out before writing');
+      });
+    await upload(student.authorization, education.id).expect(503);
+    expect(objects.size).toBe(0);
+    await lateWrite!();
+    const [abandoned] = objects.keys();
+    await upload(student.authorization, education.id).expect(201);
+    expect(objects.size).toBe(2);
+    await prisma.studentVerificationObjectCleanup.update({
+      where: { storageKey: abandoned },
+      data: { deleteAfter: new Date(0) },
+    });
+    await purgeDueStudentDocuments();
+    expect(objects.has(abandoned)).toBe(false);
+    expect([...objects.values()]).toEqual([document]);
+  });
+
+  it('limits concurrent uploads and frees the slots after a scanner failure', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Test course' },
+    });
+    let release!: () => void;
+    let notify!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      notify = resolve;
+    });
+    let count = 0;
+    jest.mocked(scanStudentDocument).mockImplementation(async () => {
+      if (++count === 3) notify();
+      await held;
+      return 'UNAVAILABLE' as const;
+    });
+    const pending = Promise.all(
+      Array.from({ length: 3 }, () =>
+        upload(student.authorization, education.id).expect(503),
+      ),
+    );
+    try {
+      await started;
+      const busy = await upload(student.authorization, education.id).expect(
+        503,
+      );
+      expect(busy.body.code).toBe('STUDENT_DOCUMENT_BUSY');
+      expect(scanStudentDocument).toHaveBeenCalledTimes(3);
+    } finally {
+      release();
+      await pending;
+    }
+    expect(objects.size).toBe(0);
+    jest.mocked(scanStudentDocument).mockResolvedValue('CLEAN');
+    await upload(student.authorization, education.id).expect(201);
   });
 
   it('blocks a failed scan, records a detection without an object and accepts a clean replacement', async () => {
@@ -1099,6 +1207,12 @@ describeDatabase('Student verification decisions', () => {
       education.id,
       Buffer.alloc(maxStudentDocumentSize + 1),
     ).expect(413);
+    await upload(
+      student.authorization,
+      education.id,
+      Buffer.from('%PDF-1.7\ntruncated'),
+    ).expect(415);
+    expect(scanStudentDocument).not.toHaveBeenCalled();
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 

@@ -4,6 +4,7 @@ import { createConnection } from 'node:net';
 import { createServer } from 'node:tls';
 import { config } from '@/config/env';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
+import { jpeg, png, schoolPdf } from '@root/tests/students/document-fixtures';
 
 // Generate independent self-signed test identities in memory, never in the repo.
 function identity(name: string) {
@@ -45,7 +46,7 @@ const check = process.env.TEST_CLAMAV === 'true' ? it : it.skip;
 check(
   'scans a synthetic document locally and through an authenticated TLS gateway',
   async () => {
-    const document = Buffer.from('%PDF-1.7\nEpolia test document\n%%EOF');
+    const document = schoolPdf();
     const scanner = identity('localhost');
     const client = identity('api.test');
     let accepted = 0;
@@ -94,8 +95,10 @@ check(
       expect(accepted).toBe(0);
       config.clamavCert = client.cert;
       config.clamavKey = client.key;
-      await expect(scanStudentDocument(document)).resolves.toBe('CLEAN');
-      expect(accepted).toBe(1);
+      for (const file of [document, jpeg, png]) {
+        await expect(scanStudentDocument(file)).resolves.toBe('CLEAN');
+      }
+      expect(accepted).toBe(3);
     } finally {
       jest.restoreAllMocks();
       gateway.close();

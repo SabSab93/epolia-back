@@ -1,8 +1,20 @@
 # Déployer le contrôle des justificatifs en DEV puis en PROD
 
-Le Front local et le site DEV utilisent la même API Render quand l’API DEV est sélectionnée. L’API vérifie les droits, analyse le fichier avec ClamAV puis enregistre uniquement les fichiers sains dans Supabase Storage. Le Mac peut rester éteint. La PP Front utilise elle aussi cette API.
+La démonstration scolaire conserve Vercel pour le Front, Render pour l’API et Supabase pour la base et les fichiers privés. Le même code sert dans les deux environnements du Back.
 
-**Avant toute activation**, Sabrina valide le serveur privé, son coût et les réglages de la DEV. Ne pas utiliser de vrais justificatifs pour la recette. La PROD demande des ressources, des secrets et une validation distincts.
+| Front         | API et données                                                                      | Livraison                                                |
+| ------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| DEV et PP     | Back DEV et Supabase DEV, également utilisés en local si l’API DEV est sélectionnée | Automatique après les contrôles du pipeline              |
+| PROD scolaire | Back et Supabase dédiés, avec des accès distincts de la DEV                         | Simulation avec approbation manuelle avant Execute Apply |
+
+**Avant toute activation**, faire valider les réglages par Sabrina. Utiliser uniquement des comptes et justificatifs fictifs. L’espace privé seul ne suffit pas. Le dépôt reste bloqué tant que le Back ne peut pas joindre le stockage et obtenir un verdict favorable de l’antivirus. Aucun service payant ni carte bancaire.
+
+## Ce que l’étudiant peut vérifier
+
+- Le PDF reste intact. Pour une photo, l’original est sélectionné par défaut et peut contenir sa localisation. Si une copie plus légère est disponible, la cocher puis l’agrandir pour vérifier le nom, les dates et les codes. Seule la version choisie part à l’envoi.
+- L’appareil prépare la copie à partir des pixels, sans recopier les métadonnées de la photo. Le JPEG est limité à 2 400 pixels sur le grand côté, en qualité 85 %. Le PNG conserve ses dimensions. Au-delà de 16 mégapixels, le Front conserve le PNG original pour limiter la mémoire utilisée.
+- L’API limite les fichiers à 10 Mo et les images fixes à 50 mégapixels. Elle contrôle la structure du fichier sans le décompresser, avec au plus 4 096 sections par image examinées. Ces contrôles ne garantissent ni la lisibilité ni l’innocuité du document. L’analyse ClamAV reste obligatoire.
+- Chaque processus du Back traite au maximum trois dépôts simultanés. Si les trois places sont prises, réessayer un peu plus tard.
 
 ## 1. Préparer l’antivirus
 
@@ -80,6 +92,7 @@ Ensuite, avec des comptes de test autorisés et un PDF fictif, vérifier le parc
 2. Contrôler que seul un relecteur habilité peut ouvrir le fichier. Tester aussi le refus d’un accès non habilité.
 3. Enregistrer une décision de test. Vérifier la suppression du fichier après le passage de la maintenance. Elle s’exécute environ chaque minute lorsque l’API tourne. Surveiller `student_document_cleanup_overdue`. Sans décision, le délai de traitement prévu est de 30 jours.
 4. Rejouer les pannes sur une instance isolée. Aucun dépôt ne doit réussir si le scanner ou le stockage est indisponible. Après rétablissement, vérifier qu’un nouvel envoi fonctionne.
+5. Simuler une perte de réponse du stockage après envoi. Le Back tente une suppression immédiate et garde une seconde tentative prévue après 15 minutes. Vérifier la suppression effective lorsque la maintenance tourne. Si le service Render est en veille, le traitement attend son réveil.
 
 Le workflow **Quality Check** teste sur GitHub un ClamAV réel avec des certificats temporaires, puis vérifie séparément le parcours sur PostgreSQL avec stockage simulé. Il ne valide pas les accès Render et Supabase.
 
@@ -87,9 +100,9 @@ Le workflow **Quality Check** teste sur GitHub un ClamAV réel avec des certific
 
 Suspendre les nouveaux dépôts en retirant la configuration TLS de l’antivirus après validation. Conserver les accès au stockage pour la suppression des documents existants. Restaurer les réglages précédents ou la version validée de l’API. Ne supprimer ni l’espace privé ni les données. Ne pas annuler de migration. Refaire le contrôle et le dépôt fictif avant réouverture.
 
-## 5. Préparer la PROD
+## 5. Préparer la démonstration PROD
 
 - Reprendre la version testée sur une machine réservée à la PROD. Séparer l’antivirus, les autorités de confiance, les certificats, les accès de revue et le projet Supabase. Vérifier qu’un certificat DEV est refusé côté PROD avant d’accepter des dépôts.
-- Valider le budget de fonctionnement continu et les responsabilités de maintenance. Surveiller la mémoire, la date des signatures, l’expiration des certificats et les échecs de suppression. Mesurer le temps de réponse avec plusieurs fichiers fictifs de 10 Mo avant ouverture.
+- Vérifier les quotas gratuits et la disponibilité du serveur antivirus avant la démonstration. Surveiller la mémoire, la date des signatures, l’expiration des certificats et les échecs de suppression. Mesurer le temps de réponse avec plusieurs fichiers fictifs de 10 Mo avant ouverture.
 - Rejouer les contrôles de disponibilité, le dépôt fictif, les contrôles d’accès et la suppression. Vérifier aussi la reprise après une interruption et le renouvellement des certificats.
-- Conserver la confirmation manuelle de mise en service. Les ressources et frais de l’API, de la base et des sauvegardes se chiffrent séparément de l’antivirus.
+- Garder la simulation tant que les ressources gratuites et l’accès au scanner privé ne sont pas confirmés. Ne jamais utiliser le stockage DEV en secours. Pour une publication réelle, faire valider le projet Vercel, l’URL de l’API Render, les origines CORS et les secrets PROD. Vérifier qu’une origine DEV est refusée par le Back PROD. Conserver la confirmation manuelle.

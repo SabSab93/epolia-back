@@ -107,6 +107,7 @@ it('refuses to write when the private bucket no longer restricts file types', as
       objectKey,
       'application/pdf',
       Buffer.from('%PDF-1.7'),
+      jest.fn(),
     ),
   ).rejects.toMatchObject({
     status: 503,

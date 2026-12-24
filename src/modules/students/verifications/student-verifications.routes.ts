@@ -213,6 +213,44 @@ async function prepareApprovedDates(
   return { validFrom, validUntil, ...certificateRenewalDates(validUntil) };
 }
 
+// Limit buffered uploads per process, including requests waiting for the scanner.
+const readDocument = raw({
+  type: () => true,
+  inflate: false,
+  limit: maxStudentDocumentSize,
+});
+const maxActiveUploads = 3;
+let activeUploads = 0;
+
+function boundedUpload(handle: RequestHandler): RequestHandler {
+  return async (request, response, next) => {
+    if (activeUploads >= maxActiveUploads) {
+      throw new AppError(
+        503,
+        'STUDENT_DOCUMENT_BUSY',
+        'All upload slots are in use',
+      );
+    }
+    activeUploads++;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        readDocument(request, response, (error: unknown) => {
+          if (!error) resolve();
+          else
+            reject(
+              error instanceof Error
+                ? error
+                : new Error('Invalid document body'),
+            );
+        });
+      });
+      if (!response.destroyed) await handle(request, response, next);
+    } finally {
+      activeUploads--;
+    }
+  };
+}
+
 studentVerificationsRouter.post(
   '/student-verifications',
   requireAuth,
@@ -229,8 +267,7 @@ studentVerificationsRouter.post(
     }
     next();
   },
-  raw({ type: () => true, inflate: false, limit: maxStudentDocumentSize }),
-  async (request, response) => {
+  boundedUpload(async (request, response) => {
     const student = requireStudent(response);
     const { educationId } = request.query;
     if (typeof educationId !== 'string' || !uuidRegex.test(educationId)) {
@@ -265,7 +302,7 @@ studentVerificationsRouter.post(
       );
     }
     response.status(201).json(serializeCertificateDates(verification));
-  },
+  }),
 );
 
 studentVerificationsRouter.get(
