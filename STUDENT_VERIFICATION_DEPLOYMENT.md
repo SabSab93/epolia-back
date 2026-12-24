@@ -7,7 +7,7 @@ La démonstration scolaire conserve Vercel pour le Front, Render pour l’API et
 | DEV et PP     | Back DEV et Supabase DEV, également utilisés en local si l’API DEV est sélectionnée | Automatique après les contrôles du pipeline              |
 | PROD scolaire | Back et Supabase dédiés, avec des accès distincts de la DEV                         | Simulation avec approbation manuelle avant Execute Apply |
 
-**Avant toute activation**, faire valider les réglages par Sabrina. Utiliser uniquement des comptes et justificatifs fictifs. L’espace privé seul ne suffit pas. Le dépôt reste bloqué tant que le Back ne peut pas joindre le stockage et obtenir un verdict favorable de l’antivirus. Aucun service payant ni carte bancaire.
+**Avant toute activation**, faire valider les réglages par Sabrina. Utiliser uniquement des comptes et justificatifs fictifs. L’espace privé seul ne suffit pas. Le dépôt reste bloqué tant que le Back ne peut pas joindre le stockage et obtenir un verdict favorable de l’antivirus. Les ressources Azure consomment du crédit étudiant, y compris le disque et l’adresse IP lorsque le calcul est arrêté. Conserver le plafond de dépenses sans passer à une offre payante.
 
 ## Ce que l’étudiant peut vérifier
 
@@ -38,6 +38,8 @@ docker update --restart unless-stopped "$(docker compose --profile antivirus ps 
 
 Vérifier que le port affiché est `127.0.0.1:3310`. Après toute recréation du conteneur, revérifier sa politique de redémarrage. Vérifier également l'état de FreshClam et les mises à jour de sécurité de l'image. Le stockage persistant de l’antivirus sert aux signatures. Le serveur n’a besoin d’aucune clé Supabase.
 
+FreshClam télécharge les signatures. Le réglage `SelfCheck 60` demande au moteur de vérifier chaque minute si les fichiers ont changé. Après un démarrage ou une mise à jour, comparer le numéro de version des signatures indiqué par `clamdscan --version` avec celui de la base quotidienne sur disque. Un simple test de connexion ne vérifie pas leur fraîcheur.
+
 ### Mode à la demande sur Azure, après accord
 
 En DEV, le dépôt ouvre à 8 h et ferme à 21 h, heure de Paris, y compris pour le Front PP. En PROD, il est accessible à toute heure une fois le service activé. Aucune machine ne démarre à heure fixe.
@@ -48,6 +50,8 @@ En DEV, le dépôt ouvre à 8 h et ferme à 21 h, heure de Paris, y compris pour
 4. Le relais de la machine demande la [désallocation Azure](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/deallocate?view=rest-compute-2025-04-01) dix minutes après la dernière activité, même si Render s’endort. Chaque préparation active et chaque analyse relancent ce délai. Les sondes et la consultation de l’état ne le prolongent pas. À 21 h en DEV, les analyses déjà engagées se terminent et les nouveaux dépôts sont refusés.
 
 Prévoir une machine distincte par environnement. Vérifier la région, les crédits et le coût du disque et de l’adresse IP, qui peuvent rester facturés après désallocation. Conserver la limite de dépenses du crédit étudiant et faire valider les coûts avant création.
+
+**Contrôle en lecture seule.** Dans le [portail Azure](https://portal.azure.com/), ouvrir **Machines virtuelles** puis la machine concernée. La vue d’ensemble doit indiquer **Arrêtée (désallouée)** après la période d’inactivité. Dans **Journal d’activité**, choisir le jour du test puis ouvrir l’opération de désallocation. Comparer l’heure de la demande à celle de la dernière analyse terminée en tenant compte du fuseau. Contrôler le résultat et l’identité à l’origine de la demande. Le journal Azure montre l’arrêt de la VM, pas le verdict de ClamAV. Consulter **Éducation** pour le crédit et **Gestion des coûts** pour les dépenses du groupe de ressources.
 
 Sur la VM, copier uniquement les trois fichiers JavaScript de `dist/scanner/` produits par `npm run build`. Utiliser Node.js 24 et lancer `node dist/scanner/host.js` sous un compte dédié, supervisé au démarrage par systemd avec redémarrage automatique. Le minuteur doit démarrer même si ClamAV est en panne. Définir seulement `DEPLOY_ENV` (`dev` ou `prod`) et `CLAMAV_AZURE_VM_ID` (identifiant Azure complet de cette VM). Donner à [l’identité managée système de la VM](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-use-vm-token) uniquement le droit `Microsoft.Compute/virtualMachines/deallocate/action` sur elle-même. Autoriser son accès direct aux métadonnées Azure et interdire cet accès aux conteneurs.
 
@@ -121,7 +125,18 @@ Surveiller `scanner_start_failed` côté Render, `scanner_listener_failed` et `s
 
 Suspendre les nouveaux dépôts en retirant la configuration TLS de l’antivirus après validation. Conserver les accès au stockage pour la suppression des documents existants. Restaurer les réglages précédents ou la version validée de l’API. Ne supprimer ni l’espace privé ni les données. Ne pas annuler de migration. Refaire le contrôle et le dépôt fictif avant réouverture.
 
-## 5. Préparer la démonstration PROD
+## 5. Préparer la démonstration PROD de février
+
+Tant que la PROD est simulée, ne créer aucune ressource pour elle. Le test Front `npm run test -- src/tests/webBuild.spec.ts` compile le site en mémoire et vérifie la présence de la route des justificatifs, de l’adresse fictive `https://api.epolia.invalid` et l’absence de l’API DEV et de l’API locale. Côté Back, `npm test -- --runInBand tests/config tests/students/scanner` teste les protections et l’horaire sans contacter Azure.
+
+Lors de l’ouverture, après validation des deux projets et des accès, contrôler les cibles dans cet ordre.
+
+1. Renseigner `DEV_DATABASE_TARGET` et `PROD_DATABASE_TARGET` avec deux références Supabase vérifiées séparément, sous la forme `<référence-projet>/postgres`. Choisir `NODE_ENV=production` sur les deux API Render et `DEPLOY_ENV=dev` ou `DEPLOY_ENV=prod` selon le service. Dès que la cible PROD est déclarée, les URL de connexion et de stockage doivent correspondre à l’environnement choisi. Sans cible déclarée et sans sélection de la PROD, le mode existant est conservé.
+2. Garder `PRISMA_MIGRATE_ON_START=false` en PROD. Vérifier l’historique des migrations avant le démarrage. L’API peut fonctionner sans identifiants de migration et avec le dépôt de justificatifs fermé.
+3. En PROD, vérifier le nom DNS de la passerelle dans Azure avant de renseigner la valeur attendue `PROD_SCANNER_HOST`. Le Back refuse un `CLAMAV_TLS_HOST` différent ainsi que la VM du groupe DEV. Faire vérifier indépendamment les certificats, les permissions et le groupe de ressources PROD.
+4. Réserver `CORS_ORIGIN` aux origines HTTPS du site PROD et `PASSWORD_RESET_ORIGIN` à l’une d’elles. Valider le nouveau domaine du Front et l’API dédiée avant de remplacer la simulation. Les règles actuelles du Front bloquent une publication réelle en PROD.
+
+### Recette avant ouverture
 
 - Reprendre la version testée sur une machine réservée à la PROD. Séparer l’antivirus, les autorités de confiance, les certificats, les accès de revue et le projet Supabase. Vérifier qu’un certificat DEV est refusé côté PROD avant d’accepter des dépôts.
 - Vérifier les quotas gratuits et la disponibilité du serveur antivirus avant la démonstration. Surveiller la mémoire, la date des signatures, l’expiration des certificats et les échecs de suppression. Mesurer le temps de réponse avec plusieurs fichiers fictifs de 10 Mo avant ouverture.

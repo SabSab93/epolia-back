@@ -24,6 +24,7 @@ services:
       TMPDIR: /tmp
       CLAMD_CONF_AlertEncrypted: "yes"
       CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_SelfCheck: "60"
     ports:
       - "127.0.0.1:3310:3310"
     volumes:

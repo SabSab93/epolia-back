@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { uuidRegex } from '@/validation/input-formats';
+import { checkDeploymentTargets } from '@/config/production-targets';
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
@@ -32,6 +33,10 @@ if (!jwtSecret.trim()) {
 }
 
 const corsOrigin = parseCorsOrigin(process.env.CORS_ORIGIN);
+
+// Render also builds DEV in production mode. Validate the deployment target
+// separately, before any database or storage call.
+checkDeploymentTargets(process.env);
 
 function parseCorsOrigin(
   value: string | undefined,
