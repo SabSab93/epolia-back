@@ -1,4 +1,4 @@
-# Activer le dépôt des justificatifs en DEV
+# Déployer le contrôle des justificatifs en DEV puis en PROD
 
 Le Front local et le site DEV utilisent la même API Render quand l’API DEV est sélectionnée. L’API vérifie les droits, analyse le fichier avec ClamAV puis enregistre uniquement les fichiers sains dans Supabase Storage. Le Mac peut rester éteint. La PP Front utilise elle aussi cette API.
 
@@ -13,6 +13,19 @@ Utiliser un serveur privé approuvé et accessible depuis l’API. Prévoir 4 Gi
 - Dédier un certificat client au Back DEV. Le certificat du serveur doit couvrir son nom DNS. Prévoir le renouvellement des deux certificats et surveiller leur expiration.
 - Activer les alertes sur les fichiers chiffrés et les limites dépassées. Accepter au moins 10 000 000 octets par flux.
 
+### Installer sur une VM Linux avec Docker
+
+Sur chaque machine, utiliser le [fichier Compose](docker-compose.yml) de la version validée, dans un répertoire dédié, sans fichier `.env` applicatif. Le noyau doit prendre en charge le montage temporaire `noswap` (Linux 6.4 ou plus récent). Ces commandes lancent uniquement le service antivirus.
+
+```sh
+docker compose --profile antivirus up -d --wait --wait-timeout 180 clamav
+docker compose --profile antivirus port clamav 3310
+docker compose --profile antivirus exec -T clamav clamdscan --version
+docker update --restart unless-stopped "$(docker compose --profile antivirus ps -q clamav)"
+```
+
+Vérifier que le port affiché est `127.0.0.1:3310`. Après toute recréation du conteneur, revérifier sa politique de redémarrage. Vérifier également l'état de FreshClam et les mises à jour de sécurité de l'image. Le stockage persistant de l’antivirus sert aux signatures. Le serveur n’a besoin d’aucune clé Supabase.
+
 Exemple de service [stunnel](https://manpages.ubuntu.com/manpages/noble/man8/stunnel4.8.html) sur la machine de ClamAV, avec une adresse privée à adapter. Le fichier `api-dev.pem` contient uniquement le certificat public du client autorisé.
 
 ```ini
@@ -26,7 +39,7 @@ verifyPeer = yes
 sslVersionMin = TLSv1.2
 ```
 
-Une adresse privée exige un chemin réseau depuis Render. Vérifier la connectivité avant le déploiement. Ne pas contourner un échec en exposant directement ClamAV. Voir les [précautions de ClamAV](https://docs.clamav.net/manual/Usage/Scanning.html) et les [ressources recommandées](https://docs.clamav.net/Introduction.html).
+Une adresse privée exige un chemin réseau depuis Render. Vérifier la connectivité avant le déploiement. Si le réseau privé ne relie pas les deux hébergeurs, limiter la passerelle TLS aux [plages de sortie du Back](https://render.com/docs/outbound-ip-addresses) via le pare-feu de la VM. Ces adresses sont partagées. L’authentification mutuelle reste obligatoire. Ne pas exposer directement ClamAV. Voir les [précautions de ClamAV](https://docs.clamav.net/manual/Usage/Scanning.html) et les [ressources recommandées](https://docs.clamav.net/Introduction.html).
 
 ## 2. Raccorder le Back DEV
 
@@ -73,3 +86,10 @@ Le workflow **Quality Check** teste sur GitHub un ClamAV réel avec des certific
 ## 4. En cas de panne
 
 Suspendre les nouveaux dépôts en retirant la configuration TLS de l’antivirus après validation. Conserver les accès au stockage pour la suppression des documents existants. Restaurer les réglages précédents ou la version validée de l’API. Ne supprimer ni l’espace privé ni les données. Ne pas annuler de migration. Refaire le contrôle et le dépôt fictif avant réouverture.
+
+## 5. Préparer la PROD
+
+- Reprendre la version testée sur une machine réservée à la PROD. Séparer l’antivirus, les autorités de confiance, les certificats, les accès de revue et le projet Supabase. Vérifier qu’un certificat DEV est refusé côté PROD avant d’accepter des dépôts.
+- Valider le budget de fonctionnement continu et les responsabilités de maintenance. Surveiller la mémoire, la date des signatures, l’expiration des certificats et les échecs de suppression. Mesurer le temps de réponse avec plusieurs fichiers fictifs de 10 Mo avant ouverture.
+- Rejouer les contrôles de disponibilité, le dépôt fictif, les contrôles d’accès et la suppression. Vérifier aussi la reprise après une interruption et le renouvellement des certificats.
+- Conserver la confirmation manuelle de mise en service. Les ressources et frais de l’API, de la base et des sauvegardes se chiffrent séparément de l’antivirus.
