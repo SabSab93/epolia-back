@@ -149,7 +149,11 @@ describeDatabase('Student verification decisions', () => {
     jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
       const path = new URL(String(url)).pathname;
       if (path === '/storage/v1/bucket/student-documents-test') {
-        return Response.json({ public: false });
+        return Response.json({
+          public: false,
+          file_size_limit: maxStudentDocumentSize,
+          allowed_mime_types: ['application/pdf', 'image/jpeg', 'image/png'],
+        });
       }
       if (options?.method === 'DELETE') {
         const { prefixes } = JSON.parse(String(options.body)) as {
@@ -971,6 +975,59 @@ describeDatabase('Student verification decisions', () => {
         rejectionReason: 'Justificatif illisible',
       },
     ]);
+  });
+
+  it('does not send a document to the scanner when storage is unconfigured', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Test course' },
+    });
+    jest.replaceProperty(config, 'supabaseStorageSecret', '');
+    await upload(student.authorization, education.id)
+      .expect(503)
+      .expect(({ body }) =>
+        expect(body.code).toBe('STUDENT_DOCUMENT_STORAGE_UNAVAILABLE'),
+      );
+    expect(scanStudentDocument).not.toHaveBeenCalled();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(0);
+  });
+
+  it('removes an uploaded object if the storage acknowledgement is lost and allows retry', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const education = await prisma.studentEducation.create({
+      data: { studentId: student.id, title: 'Test course' },
+    });
+    const storage = jest.mocked(globalThis.fetch);
+    const handle = storage.getMockImplementation()!;
+    storage
+      .mockImplementationOnce(handle)
+      .mockImplementationOnce(async (url, options) => {
+        await handle(url, options);
+        throw new Error('Storage response lost');
+      });
+    await upload(student.authorization, education.id)
+      .expect(503)
+      .expect(({ body }) =>
+        expect(body.code).toBe('STUDENT_DOCUMENT_STORAGE_UNAVAILABLE'),
+      );
+    expect(objects.size).toBe(0);
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(0);
+    await upload(student.authorization, education.id).expect(201);
+    expect(objects.size).toBe(1);
+    expect(
+      await prisma.studentVerification.count({
+        where: { studentId: student.id },
+      }),
+    ).toBe(1);
   });
 
   it('blocks a failed scan, records a detection without an object and accepts a clean replacement', async () => {

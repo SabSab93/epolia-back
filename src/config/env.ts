@@ -137,4 +137,8 @@ export const config = {
     process.env.STUDENT_VERIFICATION_REVIEWER_IDS,
   ),
   clamavPort: process.env.CLAMAV_PORT?.trim(),
+  clamavHost: process.env.CLAMAV_TLS_HOST?.trim(),
+  clamavCa: process.env.CLAMAV_TLS_CA?.trim(),
+  clamavCert: process.env.CLAMAV_TLS_CERT?.trim(),
+  clamavKey: process.env.CLAMAV_TLS_KEY?.trim(),
 };

@@ -142,12 +142,47 @@ function objectPath(bucket: string, key: string) {
 
 async function ensurePrivateBucket(storage: ReturnType<typeof storageConfig>) {
   const response = await storageFetch(storage, '/bucket/' + storage.bucket);
-  const bucket = response.ok ? await response.json().catch(() => null) : null;
-  if (bucket?.public !== false) {
+  const bucket: unknown = response.ok
+    ? await response.json().catch(() => null)
+    : null;
+  if (
+    !bucket ||
+    typeof bucket !== 'object' ||
+    !('public' in bucket) ||
+    bucket.public !== false
+  ) {
     throw new AppError(
       503,
       'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
       'A private storage bucket is required',
+    );
+  }
+  return bucket;
+}
+
+// Read only bucket metadata. Never fetch a student's file for a deployment check.
+export async function checkStudentDocumentStorage(storage = storageConfig()) {
+  const bucket = await ensurePrivateBucket(storage);
+  const types =
+    'allowed_mime_types' in bucket ? bucket.allowed_mime_types : undefined;
+  const limit =
+    'file_size_limit' in bucket ? bucket.file_size_limit : undefined;
+  if (
+    !Array.isArray(types) ||
+    !Object.keys(documentFormats).every((type) => types.includes(type)) ||
+    types.some(
+      (type: unknown) =>
+        typeof type !== 'string' || !Object.hasOwn(documentFormats, type),
+    ) ||
+    typeof limit !== 'number' ||
+    !Number.isSafeInteger(limit) ||
+    limit < maxStudentDocumentSize ||
+    limit > 10 * 1024 * 1024
+  ) {
+    throw new AppError(
+      503,
+      'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE',
+      'Check the private bucket file types and size limit',
     );
   }
 }
@@ -168,7 +203,7 @@ export async function uploadStudentDocument(
   body: Buffer,
 ) {
   const storage = storageConfig();
-  await ensurePrivateBucket(storage);
+  await checkStudentDocumentStorage(storage);
   const response = await storageFetch(
     storage,
     '/object/' + objectPath(storage.bucket, key),
