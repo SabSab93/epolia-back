@@ -1,3 +1,4 @@
+import { observeRequest } from '@/metrics';
 import compression from 'compression';
 import cors from 'cors';
 import express from 'express';
@@ -35,6 +36,7 @@ import { usersRouter } from '@/modules/admin-users/users.routes';
 const app = express();
 
 app.set('trust proxy', config.trustProxy);
+app.use(observeRequest);
 
 app.use(
   helmet({

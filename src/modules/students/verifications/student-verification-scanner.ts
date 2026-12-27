@@ -1,3 +1,4 @@
+import { metrics } from '@/metrics';
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { requestPower, startConfigured } from '@/scanner/azure';
@@ -43,11 +44,13 @@ async function startOnce() {
   }
   starting = requestPower('start')
     .then(() => {
+      metrics?.wake(true, Date.now());
       retryAt = Date.now() + 180_000;
       failed = false;
       console.log(JSON.stringify({ event: 'scanner_start_requested' }));
     })
     .catch(() => {
+      metrics?.wake(false, Date.now());
       retryAt = Date.now() + 30_000;
       failed = true;
       console.error(JSON.stringify({ event: 'scanner_start_failed' }));
@@ -82,7 +85,10 @@ export async function prepareScanner(activity: boolean) {
 
   const ready = await pingScanner(activity);
   checkWindow();
-  if (ready) return 'ready';
+  if (ready) {
+    metrics?.ready(Date.now());
+    return 'ready';
+  }
   if (activity) await startOnce();
   checkWindow();
   return 'starting';

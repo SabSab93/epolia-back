@@ -1,0 +1,10 @@
+[
+  {"day":"2026-12-26","env":"DEV","metric":"azureCredit","used":20,"limit":100},
+  {"day":"2026-12-27","env":"DEV","metric":"azureCredit","used":25,"limit":100},
+  {"day":"2026-12-27","env":"DEV","metric":"renderHours","used":72,"limit":100},
+  {"day":"2026-12-27","env":"DEV","metric":"renderTransfer","used":null,"limit":null},
+  {"day":"2026-12-27","env":"DEV","metric":"database","used":48,"limit":100},
+  {"day":"2026-12-27","env":"DEV","metric":"storage","used":24,"limit":100},
+  {"day":"2026-12-27","env":"PP","metric":"vercelTransfer","used":91,"limit":100},
+  {"day":"2026-12-27","env":"PROD","metric":"vercelTransfer","used":null,"limit":null}
+]

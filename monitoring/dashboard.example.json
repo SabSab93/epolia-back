@@ -1,0 +1,234 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_TESTDATA",
+      "label": "TestData",
+      "type": "datasource",
+      "pluginId": "grafana-testdata-datasource",
+      "pluginName": "TestData"
+    }
+  ],
+  "id": null,
+  "uid": null,
+  "title": "Epolia · Simulation hors ligne du sprint 6",
+  "tags": [
+    "epolia",
+    "simulation"
+  ],
+  "editable": true,
+  "timezone": "Europe/Paris",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Suivi de la démonstration",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Données entièrement fictives du 24 décembre 2026.** Aucune connexion aux hébergeurs. La PP du Front utilise le Back DEV. Ne compter cette API qu’une fois. Les données PROD de ce tableau sont fictives."
+      }
+    },
+    {
+      "id": 2,
+      "title": "Exemple de consommation des quotas · %",
+      "type": "bargauge",
+      "description": "Exemple fictif du 24 décembre 2026. Aucune mesure des hébergeurs.",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "${DS_TESTDATA}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "scenarioId": "csv_content",
+          "csvContent": "Azure,Render,Supabase,Vercel\n25,72,48,91\n",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "${DS_TESTDATA}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Exemple de crédit Azure · USD",
+      "type": "table",
+      "description": "Exemple fictif du 24 décembre 2026. Aucune mesure des hébergeurs.",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "${DS_TESTDATA}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "scenarioId": "csv_content",
+          "csvContent": "Indicateur,USD,Source fictive\nCrédit de départ,100,Portail simulé\nDépensé,25,Portail simulé\nDisponible,75,Calcul\nDépense cumulée à fin février,65,Projection fictive\n",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "${DS_TESTDATA}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 4,
+      "title": "Disponibilité · simulation",
+      "type": "table",
+      "description": "Exemple fictif du 24 décembre 2026. Aucune mesure des hébergeurs.",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "${DS_TESTDATA}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "scenarioId": "csv_content",
+          "csvContent": "Environnement,Service,État,Action\nDEV,API Render,Veille normale,Aucune\nDEV,ClamAV,Désalloué,Aucune\nDEV,Admin,Disponible,Aucune\nPP,Front,Blocage CORS,Vérifier Render\nPROD,Admin,Exemple fictif,Aucune\n",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "${DS_TESTDATA}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 5,
+      "title": "Justificatifs en DEV · exemples du jour",
+      "type": "table",
+      "description": "Exemple fictif du 24 décembre 2026. Aucune mesure des hébergeurs.",
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "${DS_TESTDATA}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "scenarioId": "csv_content",
+          "csvContent": "Indicateur,Valeur,Unité\nDémarrages,3,fois\nDurée de démarrage,52,secondes\nÉchecs d’analyse,0,fichiers\nSuppressions en retard,0,fichiers\nEspace occupé,24,Mo\n",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "${DS_TESTDATA}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 6,
+      "type": "text",
+      "title": "Alertes prévues · aucune notification envoyée",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**70 %** · Avertissement. **90 %** · Action prioritaire. Regrouper les incidents par environnement et service. Confirmer le rétablissement après une mesure valide. Une absence de données n’est pas une preuve de reprise.\n\nExemple de message · **PP · Vercel · 90 %** · Vérifier les transferts dans le portail avant le prochain test."
+      }
+    }
+  ]
+}
