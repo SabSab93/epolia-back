@@ -86,3 +86,9 @@ Le serveur transmet au plus une fois par minute les nombres de réponses, d’er
 Le p95 indique une borne par tranche pour les minutes avec au moins 20 réponses. Au-delà de 60 s, le compteur latency_overflow signale le dépassement. Le délai de réveil va de la demande acceptée au prochain contrôle réussi de l’application sous trois minutes. Seul Azure peut confirmer l’arrêt réel de la VM. Consulter le journal d’activité et l’état désalloué. Une demande acceptée ou un silence à 21 h ne prouvent pas l’arrêt.
 
 Les alertes de test sont retirées après vérification de FIRING puis RESOLVED dans Supervision. Les alertes permanentes nécessitent une validation distincte. Prévoir un point de contrôle en cas de perte de collecte. Ne pas utiliser un retour à zéro artificiel en l’absence de mesure.
+
+## Distinguer une veille et un incident
+
+Le taux de réponses API sans erreur serveur couvre les cinq dernières minutes. Sur 20 réponses dont 2 erreurs 5xx, il vaut 90 %. Les refus 403 et 429 comptent comme des réponses du serveur. Sans réponse, la valeur reste inconnue. Une panne qui empêche toute remontée nécessite une vérification du portail Render. Ne pas déclencher de notification de rétablissement sur une série absente.
+
+Pour la VM, consulter **Azure > Machines virtuelles > État**. Dans le relevé privé, renseigner `vm_running` avec `used` à 0 uniquement pour « Arrêté (libéré) » et 1 pour « En cours d’exécution ». Omettre la ligne dans les autres cas. Le dernier relevé ne donne ni l'heure exacte de l'arrêt ni la durée facturée. Vérifier la date sous le tableau et les événements de désallocation dans le journal d’activité. Ne jamais déduire une inactivité de dix minutes d’un seul relevé.

@@ -1,4 +1,5 @@
 [
+  {"app":"back","env":"dev","key":"vm_running","used":0},
   {"app":"back","env":"dev","key":"azure_remaining_percent","used":73,"limit":100},
   {"app":"back","env":"dev","key":"azure_cost_eur","used":4.5},
   {"app":"back","env":"dev","key":"db_percent","used":125,"limit":500},

@@ -4,6 +4,7 @@ import { record, forecast } from './daily.mjs';
 import { encode, send } from './collect.mjs';
 
 const indicators = {
+  vm_running: 'Azure Compute',
   azure_remaining_percent: 'Azure Education',
   azure_cost_eur: 'Azure Education',
   db_percent: 'Supabase',
@@ -16,12 +17,12 @@ export function normalize(rows) {
   const values = rows.map(({ app, env, key, used, limit }) => {
     if (!Object.hasOwn(indicators, key) || !Number.isFinite(used) || used < 0)
       throw Error('Invalid reading');
-    const cost = key === 'azure_cost_eur';
-    if (!cost && (!Number.isFinite(limit) || limit <= 0))
+    const direct = key === 'azure_cost_eur' || key === 'vm_running';
+    if (!direct && (!Number.isFinite(limit) || limit <= 0))
       throw Error('Missing quota');
     if (key === 'azure_remaining_percent' && used > limit)
       throw Error('Invalid credit');
-    return { app, env, key, value: cost ? used : (100 * used) / limit };
+    return { app, env, key, value: direct ? used : (100 * used) / limit };
   });
   encode(values);
   if (

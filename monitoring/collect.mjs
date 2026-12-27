@@ -142,7 +142,8 @@ export function encode(samples) {
             )) ||
           (app === 'back' &&
             env === 'dev' &&
-            ['azure_remaining_percent', 'azure_cost_eur'].includes(key)) ||
+            (['azure_remaining_percent', 'azure_cost_eur'].includes(key) ||
+              (key === 'vm_running' && [0, 1].includes(value)))) ||
           (shared &&
             [
               'vercel_transfer_percent',

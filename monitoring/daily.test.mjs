@@ -62,3 +62,12 @@ test('shared quotas counted once and credit kept separate from monthly cost', ()
     0.5,
   );
 });
+
+test('only explicit Azure VM states are recorded and only for DEV', () => {
+  const vm = { app: 'back', env: 'dev', key: 'vm_running' };
+  for (const used of [0, 1])
+    assert.equal(normalize([{ ...vm, used }])[0].value, used);
+  for (const used of [null, 2, false, '0', undefined])
+    assert.throws(() => normalize([{ ...vm, used }]));
+  assert.throws(() => normalize([{ ...vm, used: 1, env: 'prod' }]));
+});

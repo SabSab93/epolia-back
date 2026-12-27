@@ -92,8 +92,12 @@ const measures = {
     'Borne supérieure du p95 par minute dès 20 requêtes. Au-delà de 60 s, la mesure est hors plage.',
   ],
   available: [
-    'Disponibilité applicative',
-    'Dernier état confirmé par le service. Une absence de trafic ne confirme ni panne ni disponibilité.',
+    'API · réponses sans erreur serveur en % sur 5 min',
+    'Part des réponses HTTP hors 5xx, y compris les refus 4xx. Sans réponse observée, la disponibilité reste inconnue. Une panne totale sans trafic reçu exige une vérification chez Render.',
+  ],
+  vm_running: [
+    'Dernier état de la VM antivirus',
+    'Relevé manuel Azure. Une VM en veille est normale. Si elle reste active, vérifier les analyses et le délai d’arrêt avant toute action.',
   ],
 };
 const boards = {
@@ -129,6 +133,7 @@ const boards = {
       'db_percent',
       'storage_percent',
       'scan_failed',
+      'vm_running',
       'azure_cost_eur',
       'requests',
       'errors',
@@ -202,11 +207,17 @@ for (const [id, [title, app, description, keys]] of Object.entries(boards)) {
         ]
       : measures[key];
     const query = 'epolia_' + key + '{app=~"' + scope + '"}';
-    const expr =
+    let expr =
       hourly && id === 'back'
         ? 'sum_over_time(' + query + '[1h])'
         : 'last_over_time(' + query + '[$__range])';
+    if (key === 'available') {
+      const total = 'sum_over_time(epolia_requests{app=~"back"}[5m])';
+      const errors = 'sum_over_time(epolia_errors{app=~"back"}[5m])';
+      expr = '100 * (1 - ' + errors + ' / (' + total + ' > 0))';
+    }
     const source = {
+      vm_running: 'Azure VM',
       requests: id === 'back' ? 'API' : 'Vercel',
       project_healthy: 'Supabase',
       db_percent: 'PostgreSQL',
@@ -229,27 +240,38 @@ for (const [id, [title, app, description, keys]] of Object.entries(boards)) {
       });
     const quota = key.endsWith('_percent');
     const credit = key === 'azure_remaining_percent';
-    const mappings = ['available', 'project_healthy'].includes(key)
-      ? [
-          {
-            type: 'value',
-            options: {
-              0: { text: 'Dégradé', color: 'red' },
-              1: { text: 'Sain', color: 'green' },
-            },
-          },
-        ]
-      : key === 'pipeline_success'
+    const mappings =
+      key === 'vm_running'
         ? [
             {
               type: 'value',
               options: {
-                0: { text: 'Échec', color: 'red' },
-                1: { text: 'Réussie', color: 'green' },
+                0: { text: 'Arrêtée et libérée', color: 'blue' },
+                1: { text: 'En marche', color: 'blue' },
               },
             },
           ]
-        : [];
+        : key === 'project_healthy'
+          ? [
+              {
+                type: 'value',
+                options: {
+                  0: { text: 'Dégradé', color: 'red' },
+                  1: { text: 'Sain', color: 'green' },
+                },
+              },
+            ]
+          : key === 'pipeline_success'
+            ? [
+                {
+                  type: 'value',
+                  options: {
+                    0: { text: 'Échec', color: 'red' },
+                    1: { text: 'Réussie', color: 'green' },
+                  },
+                },
+              ]
+            : [];
     panels.push({
       id: index + 2,
       type: 'stat',
