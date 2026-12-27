@@ -93,3 +93,23 @@ test('incomplete windows are isolated, never published as zero or recovered', ()
   r[0].data.timestamp = iso(end);
   assert.equal(collectTraffic(now, () => r).samples.length, 0);
 });
+
+import { cliEnvironment } from './traffic.mjs';
+test('OIDC pairs a distinct project with the team and never forwards the metrics key', () => {
+  const source = {
+    VERCEL_ORG_ID: 'team_example',
+    VERCEL_PROJECT_ID: 'wrong',
+    GRAFANA_METRICS_WRITE: 'private',
+  };
+  const ids = new Set();
+  for (const project of ['epolia-admin', 'epolia-admin-dev', 'epolia-pp']) {
+    const env = cliEnvironment(project, source);
+    assert.equal(env.VERCEL_ORG_ID, source.VERCEL_ORG_ID);
+    assert.match(env.VERCEL_PROJECT_ID, /^prj_/);
+    ids.add(env.VERCEL_PROJECT_ID);
+    assert(!('GRAFANA_METRICS_WRITE' in env));
+  }
+  assert.equal(ids.size, 3);
+  assert.throws(() => cliEnvironment('other', source));
+  assert.deepEqual(cliEnvironment('epolia-admin', {}), {});
+});

@@ -72,6 +72,21 @@ export function aggregate(rows, end, app, env, recipe, now) {
   }));
 }
 
+// The federated CLI needs a canonical project ID alongside the team ID.
+// These identifiers grant no access by themselves.
+const projects = new Map([
+  ['epolia-pp', 'prj_ByGMP8QteiwXWwBWYiRx04IZEFpn'],
+  ['epolia-admin-dev', 'prj_9HvIhWZPCHQHxcZYOO3uRjNuUduA'],
+  ['epolia-admin', 'prj_U2c22OmfVuNgIwBfCtfZCKdVIMyr'],
+]);
+export function cliEnvironment(project, source) {
+  if (!projects.has(project)) throw Error('Unknown project');
+  const env = { ...source };
+  delete env.GRAFANA_METRICS_WRITE;
+  delete env.VERCEL_PROJECT_ID;
+  if (env.VERCEL_ORG_ID) env.VERCEL_PROJECT_ID = projects.get(project);
+  return env;
+}
 function read(project, end) {
   const args = [
     'logs',
@@ -89,15 +104,14 @@ function read(project, end) {
     '10000',
     '--non-interactive',
   ];
-  if (!process.env.VERCEL_ORG_ID) args.push('--scope', 'sabristis-projects');
-  const env = { ...process.env };
-  delete env.GRAFANA_METRICS_WRITE;
+  const env = cliEnvironment(project, process.env);
+  args.push('--scope', env.VERCEL_ORG_ID || 'sabristis-projects');
   const raw = execFileSync('vercel', args, {
     env,
     timeout: 20000,
     maxBuffer: 6000000,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   return raw
     .trim()
@@ -119,7 +133,12 @@ export function collectTraffic(
       samples.push(
         ...aggregate(reader(project, end), end, app, env, recipe, now),
       );
-    } catch {
+    } catch (error) {
+      // Only emit a bounded error category. Never print CLI output.
+      const reason = String(error.stderr ?? '').match(
+        /"reason":\s*"([a-z_]{1,48})"/,
+      )?.[1];
+      if (reason) console.warn(app, env, reason);
       failed.push(app + '-' + env);
     }
   }
