@@ -1,3 +1,4 @@
+import { metrics } from '@/metrics';
 import { randomUUID } from 'node:crypto';
 import {
   AccountStatus,
@@ -151,6 +152,7 @@ export async function submitStudentVerification(
   );
 
   const scanStatus = await scanStudentDocument(document.body);
+  metrics?.scan(scanStatus);
   if (scanStatus === 'UNAVAILABLE') {
     throw new AppError(
       503,
@@ -385,6 +387,7 @@ export async function purgeDueStudentDocuments() {
     _count: true,
     _min: { deleteAfter: true },
   });
+  metrics?.cleanup(overdue._count);
   if (overdue._count > 0 || failedAttempts > 0) {
     const oldest = overdue._min.deleteAfter;
     console.error(

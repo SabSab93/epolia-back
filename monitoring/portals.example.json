@@ -1,0 +1,9 @@
+[
+  {"app":"back","env":"dev","key":"azure_remaining_percent","used":73,"limit":100},
+  {"app":"back","env":"dev","key":"azure_cost_eur","used":4.5},
+  {"app":"back","env":"dev","key":"db_percent","used":125,"limit":500},
+  {"app":"back","env":"dev","key":"storage_percent","used":100,"limit":1000},
+  {"app":"shared","env":"all","key":"render_hours_percent","used":40,"limit":200},
+  {"app":"shared","env":"all","key":"render_transfer_percent","used":1,"limit":50},
+  {"app":"shared","env":"all","key":"vercel_transfer_percent","used":4,"limit":80}
+]
