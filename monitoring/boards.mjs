@@ -1,168 +1,60 @@
 import { writeFileSync } from 'node:fs';
 
 const datasource = { type: 'prometheus', uid: 'grafanacloud-prom' };
-const measures = {
-  pipeline_success: [
-    'Dernière livraison GitHub',
-    'Résultat du dernier workflow terminé par environnement. Une livraison bloquée ne prouve pas une panne.',
-  ],
-  wake_requested: [
-    'Réveils demandés en 1 h',
-    'Demandes acceptées par Azure. Une acceptation ne confirme pas le démarrage.',
-  ],
-  wake_failed: [
-    'Réveils refusés en 1 h',
-    'Vérifier la passerelle Azure et les droits de démarrage.',
-  ],
-  startup_ms: [
-    'Délai de réveil observé en ms',
-    'Temps entre la demande acceptée et le prochain contrôle réussi de l’application, dans les trois minutes.',
-  ],
-  cleanup_overdue: [
-    'Suppressions en retard',
-    'Si le nombre est positif, contrôler le traitement de suppression et les droits du stockage.',
-  ],
-  render_hours_percent: [
-    'Heures Render en %',
-    'Quota partagé du compte Render, à vérifier dans le portail.',
-  ],
-  render_transfer_percent: [
-    'Transferts Render en %',
-    'Quota partagé de trafic sortant Render.',
-  ],
-  vercel_transfer_percent: [
-    'Transferts Vercel en %',
-    'Total partagé du compte Vercel sur 30 jours, autres projets compris.',
-  ],
-  forbidden: [
-    'Accès refusés en 1 h',
-    'Réponses HTTP 403. Rechercher une hausse inhabituelle, sans exporter les identités.',
-  ],
-  detected: [
-    'Fichiers refusés en 1 h',
-    'Détections antivirus, sans information sur les fichiers concernés.',
-  ],
-
-  requests: [
-    'Requêtes en 1 h',
-    'Nombre de requêtes reçues par Vercel, robots et redirections compris. Ne pas additionner des fenêtres qui se chevauchent.',
-  ],
-  redirects: [
-    'Redirections en 1 h',
-    'Réponses 3xx. En PP, vérifier la protection Vercel avant de conclure à un problème de connexion.',
-  ],
-  errors: [
-    'Erreurs serveur en 1 h',
-    'Réponses 5xx. Consulter les erreurs du dernier déploiement si ce nombre augmente.',
-  ],
-  limited: [
-    'Limites atteintes en 1 h',
-    'Réponses 429. Vérifier les rafales de trafic et les limites du service.',
-  ],
-  denied: [
-    'Refus du pare-feu en 1 h',
-    'Décisions deny de Vercel. Un refus seul ne prouve pas une intrusion.',
-  ],
-  project_healthy: [
-    'État du projet Supabase',
-    'État du projet donné par Supabase. Vérifier le portail en cas de dégradation. La connexion applicative reste à confirmer.',
-  ],
-  azure_remaining_percent: [
-    'Crédit Azure restant en %',
-    'Solde commun Azure Education. Sous 30 %, vérifier la VM et les disques. Sous 10 %, prévenir les devs.',
-  ],
-  azure_cost_eur: [
-    'Dépenses Azure du mois en €',
-    'Coût mensuel étudiant imputé sur le crédit. Ne pas additionner ces relevés cumulés.',
-  ],
-  storage_percent: [
-    'Stockage utilisé en %',
-    'Valeur arrondie du portail Supabase, rapportée au quota de l’organisation. Zéro peut masquer de petits volumes. Vérifier à 70 %, intervenir à 90 %. Ne supprimer aucun document automatiquement.',
-  ],
-  db_percent: [
-    'Base utilisée en %',
-    'Espace PostgreSQL rapporté à la limite du projet. Vérifier à 70 %, intervenir à 90 %.',
-  ],
-  scan_failed: [
-    'Échecs antivirus en 1 h',
-    'Échecs techniques des analyses. Une VM en veille est normale.',
-  ],
-  latency_ms: [
-    'Temps de réponse p95 en ms',
-    'Borne supérieure du p95 par minute dès 20 requêtes. Au-delà de 60 s, la mesure est hors plage.',
-  ],
-  available: [
-    'API · réponses sans erreur serveur en % sur 5 min',
-    'Part des réponses HTTP hors 5xx, y compris les refus 4xx. Sans réponse observée, la disponibilité reste inconnue. Une panne totale sans trafic reçu exige une vérification chez Render.',
-  ],
-  vm_running: [
-    'Dernier état de la VM antivirus',
-    'Relevé manuel Azure. Une VM en veille est normale. Si elle reste active, vérifier les analyses et le délai d’arrêt avant toute action.',
-  ],
-};
-const boards = {
-  overview: [
-    'Epolia',
-    'front|back',
-    'Synthèse du parcours étudiant. La PP et la DEV partagent le Back DEV. Les quotas communs couvrent aussi les autres projets des comptes.',
-    [
-      'requests',
-      'errors',
-      'available',
-      'project_healthy',
-      'storage_percent',
-      'azure_remaining_percent',
-      'render_hours_percent',
-      'render_transfer_percent',
-      'vercel_transfer_percent',
-    ],
-  ],
-  front: [
-    'Epolia Front',
+const boards = [
+  [
+    'overview',
+    'Vue générale',
     'front',
-    'Vercel PP uniquement. Les requêtes incluent la protection du site. La DEV de Mélissa et la PROD restent à raccorder.',
-    ['requests', 'redirects', 'errors', 'limited', 'denied', 'latency_ms'],
+    'pp',
+    'Le Front PP utilise le Back DEV. Le trafic concerne la PP. La santé Supabase ne confirme pas celle du parcours étudiant.',
   ],
-  back: [
-    'Epolia Back',
+  [
+    'budget',
+    'Budget et quotas',
+    'shared',
+    'all',
+    'Relevés manuels. Les quotas partagés incluent les autres projets du compte. Vérifier les dates.',
+  ],
+  [
+    'front',
+    'Epolia Front PP',
+    'front',
+    'pp',
+    'La protection Vercel peut provoquer des redirections. Les alertes PP sont réservées aux recettes déclarées.',
+  ],
+  [
     'back',
-    'Supabase DEV sert également la PP. Crédit Azure et quotas relevés manuellement. API et antivirus en attente de raccordement. La veille de l’antivirus ne constitue pas une panne.',
-    [
-      'project_healthy',
-      'available',
-      'db_percent',
-      'storage_percent',
-      'scan_failed',
-      'vm_running',
-      'azure_cost_eur',
-      'requests',
-      'errors',
-      'latency_ms',
-      'wake_requested',
-      'startup_ms',
-      'wake_failed',
-      'cleanup_overdue',
-      'detected',
-      'forbidden',
-    ],
+    'Epolia Back DEV',
+    'back',
+    'dev',
+    'Le Back DEV sert aussi la PP. La veille de la VM est normale. Les données Render attendent le raccordement.',
   ],
-  admin: [
-    'Epolia Admin',
+  [
     'admin',
-    'Vercel et Supabase. La DEV et la PROD utilisent des projets distincts. Aucune donnée étudiante.',
-    [
-      'project_healthy',
-      'requests',
-      'errors',
-      'limited',
-      'denied',
-      'db_percent',
-    ],
+    'Epolia Admin DEV',
+    'admin',
+    'dev',
+    'Interface et serveur Admin DEV sur Vercel. Les alertes sont désactivées en DEV.',
   ],
+  [
+    'admin-prod',
+    'Epolia Admin PROD',
+    'admin',
+    'prod',
+    'Interface et serveur Admin PROD sur Vercel. Contrôler les erreurs 5xx répétées.',
+  ],
+];
+const links = {
+  overview: ['front', 'back', 'budget'],
+  front: ['overview', 'back', 'budget'],
+  back: ['overview', 'front', 'budget'],
+  budget: ['overview', 'back'],
+  admin: ['admin-prod'],
+  'admin-prod': ['admin'],
 };
-for (const [id, [title, app, description, keys]] of Object.entries(boards)) {
-  if (id !== 'overview') keys.push('pipeline_success');
-  const timestamps = [];
+
+for (const [id, title, app, env, description] of boards) {
   const panels = [
     {
       id: 1,
@@ -171,165 +63,247 @@ for (const [id, [title, app, description, keys]] of Object.entries(boards)) {
       options: {
         mode: 'markdown',
         content:
-          '**' +
           description +
-          '**\n\nDernière mesure sur la période choisie. Les totaux Back couvrent uniquement les minutes reçues sur la dernière heure. Les quotas sont manuels. Survoler le titre pour les consignes. Une mesure absente ne vaut jamais zéro.',
+          '\n\nLes fenêtres manquantes restent vides. Les relevés des portails sont ponctuels.',
       },
     },
   ];
-  for (const [index, key] of [...keys, 'date'].entries()) {
-    const date = key === 'date';
-    const shared = [
-      'render_hours_percent',
-      'render_transfer_percent',
-      'vercel_transfer_percent',
-    ].includes(key);
-    const hourly = [
-      'errors',
-      'requests',
-      'scan_failed',
-      'wake_requested',
-      'wake_failed',
-      'detected',
-      'forbidden',
-    ].includes(key);
-    const scope = shared
-      ? 'shared'
-      : id === 'overview'
-        ? ['requests', 'errors'].includes(key)
-          ? 'front'
-          : 'back'
-        : app;
-    const [label, help] = date
-      ? [
-          'Derniers relevés par source',
-          'Heure de réception à Paris. Les données de portail peuvent être arrondies ou publiées avec retard.',
-        ]
-      : measures[key];
-    const query = 'epolia_' + key + '{app=~"' + scope + '"}';
-    let expr =
-      hourly && id === 'back'
-        ? 'sum_over_time(' + query + '[1h])'
-        : 'last_over_time(' + query + '[$__range])';
-    if (key === 'available') {
-      const total = 'sum_over_time(epolia_requests{app=~"back"}[5m])';
-      const errors = 'sum_over_time(epolia_errors{app=~"back"}[5m])';
-      expr = '100 * (1 - ' + errors + ' / (' + total + ' > 0))';
-    }
-    const source = {
-      vm_running: 'Azure VM',
-      requests: id === 'back' ? 'API' : 'Vercel',
-      project_healthy: 'Supabase',
-      db_percent: 'PostgreSQL',
-      storage_percent: 'Fichiers',
-      azure_remaining_percent: 'Azure',
-      azure_cost_eur: 'Azure',
-      render_hours_percent: 'Render calcul',
-      render_transfer_percent: 'Render transfert',
-      vercel_transfer_percent: 'Vercel transfert',
-      pipeline_success: 'GitHub',
-    }[key];
-    if (source)
-      timestamps.push({
-        refId: String.fromCharCode(65 + timestamps.length),
-        expr: 'max_over_time(timestamp(' + query + ')[${__range}:1m]) * 1000',
-        instant: true,
-        range: false,
-        datasource,
-        legendFormat: source + (shared ? ' · partagé' : ' · {{env}}'),
-      });
-    const quota = key.endsWith('_percent');
-    const credit = key === 'azure_remaining_percent';
-    const mappings =
-      key === 'vm_running'
-        ? [
-            {
-              type: 'value',
-              options: {
-                0: { text: 'Arrêtée et libérée', color: 'blue' },
-                1: { text: 'En marche', color: 'blue' },
-              },
-            },
-          ]
-        : key === 'project_healthy'
-          ? [
-              {
-                type: 'value',
-                options: {
-                  0: { text: 'Dégradé', color: 'red' },
-                  1: { text: 'Sain', color: 'green' },
-                },
-              },
-            ]
-          : key === 'pipeline_success'
-            ? [
-                {
-                  type: 'value',
-                  options: {
-                    0: { text: 'Échec', color: 'red' },
-                    1: { text: 'Réussie', color: 'green' },
-                  },
-                },
-              ]
-            : [];
+  const times = [];
+  const series = (key, a = app, e = env) =>
+    'epolia_' + key + '{app="' + a + '",env="' + e + '"}';
+  function manual(name, key, a, e) {
+    const s = series(key, a, e);
+    times.push([
+      name,
+      'max_over_time(timestamp(' + s + ')[${__range}:5m])*1000',
+    ]);
+    return [name, 'last_over_time(' + s + '[$__range])'];
+  }
+  const bottom = () =>
+    Math.max(...panels.map((p) => p.gridPos.y + p.gridPos.h));
+  function add(
+    type,
+    title,
+    description,
+    queries,
+    grid,
+    defaults = {},
+    opts = {},
+  ) {
+    const [x, y, w, h] = grid;
+    const instant = type !== 'timeseries';
     panels.push({
-      id: index + 2,
-      type: 'stat',
-      title: label,
-      description: help,
+      id: panels.length + 1,
+      type,
+      title,
+      description,
       datasource,
-      gridPos: {
-        x: date ? 0 : (index % 3) * 8,
-        y: 4 + (date ? Math.ceil(index / 3) : Math.floor(index / 3)) * 6,
-        w: date ? 24 : 8,
-        h: 6,
-      },
-      targets: date
-        ? timestamps
-        : [
-            {
-              refId: 'A',
-              expr,
-              instant: true,
-              range: false,
-              datasource,
-              legendFormat: shared ? 'Compte partagé' : '{{app}} · {{env}}',
-            },
-          ],
-      options: {
-        textMode: 'value_and_name',
-        graphMode: 'none',
-        colorMode: 'value',
-        reduceOptions: { calcs: ['lastNotNull'], fields: '', values: false },
-      },
-      fieldConfig: {
-        defaults: {
-          noValue: 'Non mesuré',
-          unit: date ? 'dateTimeAsLocal' : 'none',
-          color: quota
-            ? { mode: 'thresholds' }
-            : { mode: 'fixed', fixedColor: 'blue' },
-          ...(quota
-            ? {
-                thresholds: {
-                  mode: 'absolute',
-                  steps: [
-                    { value: null, color: credit ? 'red' : 'green' },
-                    { value: credit ? 10.01 : 70, color: 'orange' },
-                    {
-                      value: credit ? 30.01 : 90,
-                      color: credit ? 'green' : 'red',
-                    },
-                  ],
-                },
-              }
-            : {}),
-          mappings,
-        },
-        overrides: [],
-      },
+      gridPos: { x, y, w, h },
+      targets: queries.map(([legendFormat, expr], i) => ({
+        refId: String.fromCharCode(65 + i),
+        legendFormat,
+        expr,
+        instant,
+        range: !instant,
+        datasource,
+        ...(!instant ? { interval: '5m' } : {}),
+      })),
+      fieldConfig: { defaults, overrides: [] },
+      options: opts,
     });
   }
+  function gauge(queries, y) {
+    add(
+      'bargauge',
+      'Part du quota consommée',
+      'Contrôler à 70 %, intervenir à 90 %. Le stockage des fichiers peut être arrondi à zéro.',
+      queries,
+      [0, y, 24, 8],
+      {
+        min: 0,
+        max: 100,
+        unit: 'percent',
+        decimals: 2,
+        color: { mode: 'thresholds' },
+        thresholds: {
+          mode: 'absolute',
+          steps: [
+            { value: null, color: 'green' },
+            { value: 70, color: 'orange' },
+            { value: 90, color: 'red' },
+          ],
+        },
+      },
+      {
+        orientation: 'horizontal',
+        displayMode: 'gradient',
+        showUnfilled: true,
+        reduceOptions: { values: false, calcs: ['lastNotNull'], fields: '' },
+      },
+    );
+  }
+  function state(key, label, off, on) {
+    add(
+      'stat',
+      label,
+      'Dernier relevé ponctuel du portail. Vérifier sa date.',
+      [manual(label, key, 'back', 'dev')],
+      [key === 'vm_running' ? 12 : 0, bottomState, 12, 5],
+      {
+        mappings: [
+          {
+            type: 'value',
+            options: {
+              0: { text: off, color: key === 'vm_running' ? 'blue' : 'red' },
+              1: { text: on, color: 'green' },
+            },
+          },
+        ],
+      },
+    );
+  }
+  if (app === 'front' || app === 'admin') {
+    const latest = (key) => 'last_over_time(' + series(key) + '[15m])';
+    const graph = (key, label) => [
+      label,
+      'last_over_time(' + series(key) + '[5m])',
+    ];
+    add(
+      'timeseries',
+      (app === 'front' ? 'Front PP' : 'Admin ' + env.toUpperCase()) +
+        ' · trafic par tranche de 5 min',
+      'Les requêtes incluent les redirections. Un intervalle vide indique une collecte manquante. Les heures du graphique sont celles des relevés.',
+      [
+        graph('http_requests', 'Requêtes'),
+        graph('http_redirects', 'Redirections 3xx'),
+      ],
+      [0, 4, 16, 9],
+      {
+        min: 0,
+        decimals: 0,
+        custom: {
+          drawStyle: 'bars',
+          fillOpacity: 65,
+          spanNulls: false,
+          showPoints: 'always',
+        },
+      },
+      {
+        legend: { displayMode: 'list', placement: 'bottom', showLegend: true },
+        tooltip: { mode: 'multi' },
+      },
+    );
+    add(
+      'stat',
+      'Dernière tranche',
+      'Si le relevé a plus de quinze minutes, vérifier GitHub Actions.',
+      [
+        ['Requêtes', latest('http_requests')],
+        ['4xx', latest('http_4xx')],
+        ['5xx', latest('http_5xx')],
+      ],
+      [16, 4, 8, 9],
+      { decimals: 0, noValue: 'Collecte à vérifier' },
+      {
+        textMode: 'value_and_name',
+        orientation: 'vertical',
+        graphMode: 'none',
+        colorMode: 'none',
+      },
+    );
+    add(
+      'timeseries',
+      'Erreurs et limitations par tranche de 5 min',
+      'Les 4xx incluent les refus et les limites 429. Les 5xx indiquent une erreur serveur. Vérifier la dernière livraison et le volume de trafic.',
+      [
+        graph('http_5xx', 'Serveur 5xx'),
+        graph('http_4xx', 'Client 4xx'),
+        graph('http_429', 'Dont limites 429'),
+      ],
+      [0, 13, 24, 8],
+      {
+        min: 0,
+        decimals: 0,
+        custom: { showPoints: 'always', spanNulls: false },
+      },
+      {
+        legend: { displayMode: 'list', placement: 'bottom', showLegend: true },
+        tooltip: { mode: 'multi' },
+      },
+    );
+    times.push([
+      'Fin de fenêtre Vercel',
+      'last_over_time(' + series('http_window_end') + '[$__range])*1000',
+    ]);
+  }
+  if (id === 'budget') {
+    const credit = manual(
+      'Crédit Azure',
+      'azure_remaining_percent',
+      'back',
+      'dev',
+    );
+    gauge(
+      [
+        ['Azure utilisé', '100 - ' + credit[1]],
+        manual('Transfert Vercel', 'vercel_transfer_percent'),
+        manual('Base DEV', 'db_percent', 'back', 'dev'),
+        manual('Fichiers', 'storage_percent', 'back', 'dev'),
+      ],
+      4,
+    );
+    add(
+      'stat',
+      'Crédit Azure restant',
+      'Solde du compte étudiant.',
+      [credit],
+      [0, 12, 12, 5],
+      { unit: 'percent', decimals: 2 },
+    );
+    add(
+      'stat',
+      'Azure ce mois',
+      'Coût imputé sur le crédit étudiant.',
+      [manual('Coût Azure', 'azure_cost_eur', 'back', 'dev')],
+      [12, 12, 12, 5],
+      { unit: 'currencyEUR', decimals: 2 },
+    );
+  }
+  if (id === 'back')
+    gauge(
+      [
+        manual('Base PostgreSQL', 'db_percent'),
+        manual('Fichiers', 'storage_percent'),
+      ],
+      bottom(),
+    );
+  if (app === 'admin') gauge([manual('Base Admin', 'db_percent')], bottom());
+  const bottomState = bottom();
+  if (id === 'back' || id === 'overview') {
+    state('project_healthy', 'Back DEV · Supabase', 'Dégradé', 'Sain');
+    state('vm_running', 'Antivirus Azure', 'Arrêtée et libérée', 'En marche');
+  }
+  add(
+    'stat',
+    'Derniers relevés · heure de Paris',
+    'Heure de fin pour Vercel, heure d’import pour les autres sources.',
+    times,
+    [0, bottom(), 24, 7],
+    { unit: 'dateTimeAsLocal' },
+    {
+      textMode: 'value_and_name',
+      graphMode: 'none',
+      colorMode: 'none',
+      reduceOptions: { values: false, calcs: ['lastNotNull'], fields: '' },
+    },
+  );
+  const navigation = links[id].map((to) => ({
+    type: 'link',
+    title: boards.find(([name]) => name === to)[1],
+    url: '/d/epolia-' + to,
+    keepTime: true,
+    targetBlank: false,
+  }));
   writeFileSync(
     id + '.json',
     JSON.stringify(
@@ -340,8 +314,9 @@ for (const [id, [title, app, description, keys]] of Object.entries(boards)) {
         schemaVersion: 39,
         time: { from: 'now-24h', to: 'now' },
         timezone: 'Europe/Paris',
-        refresh: '',
+        refresh: '5m',
         panels,
+        links: navigation,
       },
       null,
       2,

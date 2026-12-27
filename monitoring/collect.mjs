@@ -127,6 +127,18 @@ export function encode(samples) {
         const valid =
           (known &&
             app !== 'back' &&
+            Number.isSafeInteger(value) &&
+            ([
+              'http_requests',
+              'http_4xx',
+              'http_5xx',
+              'http_redirects',
+              'http_429',
+              'http_window_end',
+            ].includes(key) ||
+              (key === 'http_incident' && env !== 'dev' && value <= 1))) ||
+          (known &&
+            app !== 'back' &&
             [
               'requests',
               'redirects',

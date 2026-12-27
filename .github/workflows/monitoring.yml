@@ -1,12 +1,45 @@
 name: Monitoring
 on:
   schedule:
+    - cron: '2-59/5 * * * *'
     - cron: '17 */6 * * *'
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
+  traffic:
+    if: github.repository == 'SabSab93/epolia-back' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.event.schedule != '17 */6 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: epolia-traffic
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install pinned Vercel CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --no-fund --no-audit vercel@69.7.0
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a
+        with:
+          team: team_3UAWmRLKmB5TwtWATTm5IlmZ
+          audience: https://github.com/SabSab93
+      - name: Collect aggregate request counts
+        env:
+          GRAFANA_METRICS_WRITE: ${{ secrets.GRAFANA_METRICS_WRITE }}
+          EPOLIA_PP_RECIPE: ${{ vars.EPOLIA_PP_RECIPE }}
+        run: node monitoring/traffic.mjs --send
   collect:
-    if: github.repository == 'SabSab93/epolia-back' && github.event.repository.private == false
+    if: github.repository == 'SabSab93/epolia-back' && github.event.repository.private == false && github.event.schedule == '17 */6 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

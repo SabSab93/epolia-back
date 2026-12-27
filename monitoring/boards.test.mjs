@@ -14,20 +14,33 @@ test('private dashboards isolate applications, shared quotas and hourly totals',
     [fileURLToPath(new URL('./boards.mjs', import.meta.url))],
     { cwd },
   );
-  for (const id of ['overview', 'front', 'back', 'admin']) {
+  for (const id of [
+    'overview',
+    'budget',
+    'front',
+    'back',
+    'admin',
+    'admin-prod',
+  ]) {
     const { panels, uid } = JSON.parse(
       readFileSync(join(cwd, id + '.json'), 'utf8'),
     );
     assert.equal(uid, 'epolia-' + id);
-    if (id === 'overview' || id === 'back') {
-      const ratio = panels.find((p) =>
-        p.title?.includes('réponses sans erreur serveur'),
-      );
-      const query = ratio.targets[0].expr;
-      assert.match(query, /epolia_errors/);
-      assert.match(query, /epolia_requests.*\[5m\]\) > 0/);
-      assert.doesNotMatch(query, /bool|vector|epolia_available/);
-      assert.equal(ratio.fieldConfig.defaults.noValue, 'Non mesuré');
+    const graphs = panels.filter((p) => p.type === 'timeseries');
+    if (['back', 'budget'].includes(id)) assert.equal(graphs.length, 0);
+    else {
+      assert.equal(graphs.length, 2);
+      const scope = id.startsWith('admin')
+        ? 'app="admin",env="' + (id === 'admin' ? 'dev' : 'prod') + '"'
+        : 'app="front",env="pp"';
+      for (const graph of graphs)
+        for (const t of graph.targets) {
+          assert(t.expr.includes(scope));
+          assert(t.range && !t.instant);
+          assert.equal(t.interval, '5m');
+          assert.doesNotMatch(t.expr, /vector|sum_over_time/);
+        }
+      assert(graphs[1].targets.some((t) => t.expr.includes('http_5xx')));
     }
     const occupied = new Set();
     for (const panel of panels) {
@@ -41,13 +54,16 @@ test('private dashboards isolate applications, shared quotas and hourly totals',
       if (panel.type === 'text') continue;
       assert.ok(panel.description);
       assert.ok(panel.targets.length);
-      const { expr } = panel.targets[0];
-      if (id === 'overview') assert.doesNotMatch(expr, /admin/);
-      else assert.ok(expr.includes('app=~"' + id + '"'));
-      if (expr.includes('epolia_render_'))
-        assert.ok(expr.includes('app=~"shared"'));
-      if (id === 'back' && expr.includes('epolia_errors'))
-        assert.match(expr, /sum_over_time/);
+      for (const { expr } of panel.targets) {
+        if (!id.startsWith('admin')) assert.doesNotMatch(expr, /app="admin"/);
+        else assert(expr.includes('app="admin"'));
+        if (expr.includes('epolia_vercel_transfer_percent'))
+          assert(expr.includes('app="shared"'));
+        assert.doesNotMatch(
+          expr,
+          /window_count|window_status|epolia_available/,
+        );
+      }
     }
   }
 });
