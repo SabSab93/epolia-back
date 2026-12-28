@@ -65,6 +65,10 @@ async function checkStartup() {
     'prisma/staged/student_record_actions/migration.sql',
     '-f',
     'tests/integration/records-runtime.sql',
+    '-f',
+    'prisma/staged/student_suggestion_actions/migration.sql',
+    '-f',
+    'tests/integration/suggestions-runtime.sql',
   ]);
 }
 

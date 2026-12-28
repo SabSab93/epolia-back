@@ -37,6 +37,8 @@ export const studentsPaths = {
     get: {
       summary:
         'List suggestions for review or decisions with an e-mail pending',
+      description:
+        'Hosted access requires a signed SERVICES request from the Admin server. A public ADMIN session is supported only in local legacy mode without a signing key.',
       tags: ['StudentSpecialty'],
       security: [{ bearerAuth: [] }],
       parameters: [
@@ -55,11 +57,15 @@ export const studentsPaths = {
       responses: {
         200: {
           description:
-            'Up to 50 suggestions with their author, catalog domain and decision details',
+            'Up to 50 suggestions with catalog domain and decision details. Only local legacy responses include the student identifier.',
         },
         400: { description: 'Invalid e-mail filter or cursor' },
         401: { description: 'Authentication required' },
-        403: { description: 'Administrator role required' },
+        403: {
+          description:
+            'Unsupported operation or missing local administrator role',
+        },
+        503: { description: 'Moderation disabled' },
         404: { description: 'Cursor suggestion no longer exists' },
       },
     },
@@ -68,7 +74,7 @@ export const studentsPaths = {
     post: {
       summary: 'Record an addition or refusal and send the student an e-mail',
       description:
-        'APPROVED requires an existing catalog service in the same domain with the proposed name. REJECTED requires a student-facing reason included in the e-mail. Repeat the same decision to retry a pending e-mail. SENT means acceptance by the mail provider.',
+        'Use a fresh signed SERVICES request for every attempt. APPROVED requires an existing catalog service in the same domain with the proposed name. REJECTED requires a student-facing reason included in the e-mail. Repeat the same decision to retry a pending e-mail. SENT means acceptance by the mail provider.',
       tags: ['StudentSpecialty'],
       security: [{ bearerAuth: [] }],
       parameters: [
@@ -112,7 +118,7 @@ export const studentsPaths = {
       responses: {
         200: {
           description:
-            'Decision recorded, with its reviewer and current e-mail status',
+            'Decision recorded with current e-mail status. Only local legacy responses include reviewedById.',
           content: {
             'application/json': {
               schema: {
@@ -133,11 +139,14 @@ export const studentsPaths = {
         },
         400: { description: 'Invalid identifier, status, service or reason' },
         401: { description: 'Authentication required' },
-        403: { description: 'Active administrator account required' },
+        403: {
+          description: 'Unsupported operation or inactive local administrator',
+        },
+        503: { description: 'Moderation disabled' },
         404: { description: 'Suggestion not found' },
         409: {
           description:
-            'Conflicting decision or matching service not added to the catalog',
+            'Conflicting decision, missing matching service or reused Admin authorization',
         },
       },
     },

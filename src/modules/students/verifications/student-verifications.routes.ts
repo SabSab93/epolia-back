@@ -29,10 +29,9 @@ import {
   studentDocumentRateLimit,
 } from '@/middlewares/rate-limit.middleware';
 import { prepareScanner } from './student-verification-scanner';
+import { assertCurrent, adminActor } from '@/modules/auth/admin-access';
 import {
-  assertCurrent,
   recordAction,
-  recordsActor,
   reviewerAccess,
   usedAuthorization,
 } from './records-access';
@@ -593,7 +592,7 @@ studentVerificationsRouter.get(
 studentVerificationsRouter.get(
   '/admin/student-verifications/:id/document',
   async (request, response) => {
-    const actor = recordsActor(response);
+    const actor = adminActor(response);
     const id = readVerificationId(request.params.id);
     const where = actor
       ? { id, ...reviewableVerification() }
@@ -690,7 +689,7 @@ studentVerificationsRouter.get(
 studentVerificationsRouter.patch(
   '/admin/student-verifications/:id/review',
   async (request, response) => {
-    const actor = recordsActor(response);
+    const actor = adminActor(response);
     const admin = actor ? undefined : getAuthUser(response);
     const id = readVerificationId(request.params.id);
     const review = readStudentVerificationReview(request.body);

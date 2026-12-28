@@ -142,6 +142,7 @@ export function readAdminRecords(env: NodeJS.ProcessEnv) {
 
 export const config = {
   adminRecords: readAdminRecords(process.env),
+  adminSuggestionsEnabled: process.env.ADMIN_SUGGESTIONS_ENABLED === 'true',
   nodeEnv,
   port: Number(process.env.PORT) || 3000,
   corsOrigin,
