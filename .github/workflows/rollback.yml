@@ -23,6 +23,9 @@ on:
 
   workflow_call:
     inputs:
+      live:
+        type: boolean
+        default: false
       revision:
         type: string
         required: true
@@ -37,6 +40,9 @@ permissions:
   contents: read
   actions: read
   pull-requests: write
+
+env:
+  LIVE: ${{ inputs.live || false }}
 
 jobs:
   refresh:
@@ -108,10 +114,15 @@ jobs:
   apply:
     name: Execute Apply
     needs: plan
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      id-token: write
     if: inputs.target == 'prod' || inputs.confirmation != ''
     runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.target == 'test' && 'dev-simulation' || format('{0}-simulation', inputs.target) }}
+      name: ${{ inputs.live && inputs.target || inputs.target == 'test' && 'dev-simulation' || format('{0}-simulation', inputs.target) }}
       deployment: false
     concurrency:
       group: ${{ github.repository == 'SabSab93/epolia-back' && format('api-simulation-{0}', inputs.target) || github.repository == 'SabSab93/epolia-front' && format('web-release-{0}', inputs.target) || format('dry-run-{0}', inputs.target) }}
@@ -120,13 +131,21 @@ jobs:
       - *checkout
       - *web
       - *probe
+      - name: Authenticate for the selected Vercel project
+        if: inputs.live
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a
+        with:
+          team: ${{ vars.VERCEL_ORG_ID }}
+          audience: https://github.com/SabSab93
       - id: rollback
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ inputs.target }}
           DELIVERY: ${{ inputs.delivery }}
           CONFIRM: ${{ inputs.confirmation }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
           PLAN: ${{ needs.plan.outputs.plan }}
         run: node scripts/release-rollback.mjs apply
       - name: Restored ${{ steps.rollback.outputs.receipt }}
-        run: echo "Record the completed simulation for the next plan."
+        run: echo "Record the verified restoration for the next plan."

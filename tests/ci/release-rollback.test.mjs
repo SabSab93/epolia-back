@@ -271,3 +271,90 @@ test('a rejected tag with two failed attempts does not hide valid deliveries', a
   Object.assign(state.runs[2], { run_attempt: 2, conclusion: 'failure' });
   await run('plan');
 });
+
+for (const target of ['dev', 'prod']) {
+  test(
+    'reads the Admin contract from the delivered commit in ' + target,
+    async (t) => {
+      const { env, state, api, deliver } = example(t, admin, target);
+      env.DELIVERY = '';
+      env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+      const tag = (version) =>
+        target === 'prod' ? 'v' + version : 'dev-v' + version + '-rc0';
+      deliver(3, tag('1.0.1'));
+      deliver(4, tag('1.0.2'));
+      const dashboard = { version: '1.0.1' };
+      const server = { requiredApiCapabilities: ['verifications'] };
+      const read = async (path) => {
+        if (!path.startsWith('contents/')) return api(path);
+        assert.equal(path.split('?ref=')[1], state.tags[tag('1.0.1')]);
+        const pkg = path.startsWith('contents/dashboard/') ? dashboard : server;
+        return { content: Buffer.from(JSON.stringify(pkg)).toString('base64') };
+      };
+      const plan = () => rollback('plan', env, read, state.inventory);
+      await plan();
+      assert.match(
+        readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'),
+        /Restore Admin 1\.0\.1 \(verifications\)/,
+      );
+      server.requiredApiCapabilities = ['unsupported'];
+      await assert.rejects(plan(), /requires unsupported/);
+      server.requiredApiCapabilities = [];
+      await assert.rejects(plan(), /Unknown requirements/);
+      dashboard.version = '1.0.2';
+      await assert.rejects(plan(), /version mismatch/);
+    },
+  );
+}
+
+test('live PROD requires publication, owner approval and verified restoration before issuing a receipt', async (t) => {
+  const { env, state, api, approve } = example(t, admin);
+  Object.assign(env, {
+    LIVE: 'true',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    DELIVERY: '',
+  });
+  const read = async (path, ...args) =>
+    path.startsWith('contents/')
+      ? {
+          content: Buffer.from(
+            JSON.stringify({
+              version: path.includes('1'.repeat(40)) ? '0.1.0' : '0.2.0',
+              requiredApiCapabilities: ['verifications'],
+            }),
+          ).toString('base64'),
+        }
+      : api(path, ...args);
+  let calls = 0;
+  const run = (step, restore) => rollback(step, env, read, null, restore);
+  await assert.rejects(run('plan'), /publication/);
+  for (const job of Object.values(state.jobs))
+    job.steps.push({
+      name: 'Publish the verified Admin version to the selected environment',
+      conclusion: 'success',
+    });
+  await run('plan');
+  env.PLAN = readFileSync(env.GITHUB_OUTPUT, 'utf8')
+    .trim()
+    .split('plan=')
+    .pop();
+  approve();
+  await assert.rejects(run('apply'), /approval/);
+  state.approvals[0].environments[0].name = 'prod';
+  await assert.rejects(run('apply'), /owner/);
+  state.approvals[0].user.login = 'SabSab93';
+  await assert.rejects(
+    run('apply', () => {
+      throw Error('offline');
+    }),
+    /offline/,
+  );
+  assert.doesNotMatch(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /receipt=/);
+  await run('apply', (_, current, previous) => {
+    assert.equal(current.tag, 'v0.2.0');
+    assert.equal(previous.tag, 'v0.1.0');
+    calls++;
+  });
+  assert.equal(calls, 1);
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /receipt=v0.1.0/);
+});
