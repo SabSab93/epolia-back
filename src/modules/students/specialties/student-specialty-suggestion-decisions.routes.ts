@@ -4,7 +4,13 @@ import {
   SpecialtySuggestionStatus,
   UserRole,
 } from '@prisma/client';
-import { Router, type Response } from 'express';
+import { Router, type Request } from 'express';
+import {
+  adminAccess,
+  adminActor,
+  assertCurrent,
+  type AdminActor,
+} from '@/modules/auth/admin-access';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
@@ -21,13 +27,31 @@ import { maxLength } from '@/validation/input-limits';
 
 export const studentSpecialtySuggestionDecisionsRouter = Router();
 
-function requireAdmin(response: Response) {
-  const admin = getAuthUser(response);
-  if (!admin.roles.includes(UserRole.ADMIN)) {
-    throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
-  }
-  return admin;
-}
+const requireReviewer = adminAccess(
+  'SERVICES',
+  Router().use(requireAuthAllowUnverified, (_req, res, next) => {
+    if (!getAuthUser(res).roles.includes(UserRole.ADMIN))
+      throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
+    next();
+  }),
+  (req: Request) => {
+    const keys = Object.keys(req.query);
+    if (req.method === 'GET')
+      return (
+        req.body === undefined &&
+        keys.every((key) => key === 'after' || key === 'email')
+      );
+    const body = req.body;
+    return (
+      req.method === 'POST' &&
+      !keys.length &&
+      !!body &&
+      Object.keys(body).length === 2 &&
+      typeof (body.status === 'APPROVED' ? body.serviceId : body.reason) ===
+        'string'
+    );
+  },
+);
 
 const queuedSuggestionSelect = {
   id: true,
@@ -121,18 +145,48 @@ async function matchesCatalogService(
   );
 }
 
-async function recordDecision(id: string, adminId: string, decision: Decision) {
-  return prisma.$transaction(async (tx) => {
-    if (!(await lockActiveAccount(tx, adminId))) {
-      throw new AppError(403, 'ACCOUNT_NOT_ACTIVE', 'Account is not active');
-    }
-    const adminRole = await tx.userRoleAssignment.findUnique({
-      where: { userId_role: { userId: adminId, role: UserRole.ADMIN } },
-      select: { userId: true },
-    });
-    if (!adminRole)
-      throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
+async function auditAction(
+  tx: Prisma.TransactionClient,
+  actor: AdminActor,
+  suggestionId: string,
+  action: Decision['status'] | 'EMAIL_RETRY',
+) {
+  assertCurrent(actor);
+  const { count } = await tx.studentSuggestionAction.createMany({
+    data: {
+      requestId: actor.requestId,
+      actorId: actor.id,
+      suggestionId,
+      action,
+    },
+    skipDuplicates: true,
+  });
+  if (!count)
+    throw new AppError(
+      409,
+      'SUGGESTION_AUTHORIZATION_USED',
+      'Authorization already used',
+    );
+}
 
+async function recordDecision(
+  id: string,
+  reviewer: string | AdminActor,
+  decision: Decision,
+) {
+  return prisma.$transaction(async (tx) => {
+    if (typeof reviewer === 'string') {
+      const adminId = reviewer;
+      if (!(await lockActiveAccount(tx, adminId))) {
+        throw new AppError(403, 'ACCOUNT_NOT_ACTIVE', 'Account is not active');
+      }
+      const adminRole = await tx.userRoleAssignment.findUnique({
+        where: { userId_role: { userId: adminId, role: UserRole.ADMIN } },
+        select: { userId: true },
+      });
+      if (!adminRole)
+        throw new AppError(403, 'FORBIDDEN', 'Administrator role required');
+    }
     const original = await tx.studentSpecialtySuggestion.findUnique({
       where: { id },
       select: { studentId: true },
@@ -154,8 +208,11 @@ async function recordDecision(id: string, adminId: string, decision: Decision) {
         suggestion.status === decision.status &&
         suggestion.serviceReference === decision.serviceReference &&
         suggestion.rejectionReason === decision.rejectionReason
-      )
+      ) {
+        if (typeof reviewer !== 'string')
+          await auditAction(tx, reviewer, id, 'EMAIL_RETRY');
         return suggestion;
+      }
       throw new AppError(
         409,
         'SPECIALTY_SUGGESTION_ALREADY_REVIEWED',
@@ -173,9 +230,15 @@ async function recordDecision(id: string, adminId: string, decision: Decision) {
         'Add the suggested service to its catalog domain before approving',
       );
     }
+    if (typeof reviewer !== 'string')
+      await auditAction(tx, reviewer, id, decision.status);
     return tx.studentSpecialtySuggestion.update({
       where: { id },
-      data: { ...decision, reviewedAt: new Date(), reviewedById: adminId },
+      data: {
+        ...decision,
+        reviewedAt: new Date(),
+        reviewedById: typeof reviewer === 'string' ? reviewer : null,
+      },
       select: decisionSelect,
     });
   });
@@ -272,9 +335,9 @@ async function emailDecision(id: string, studentId: string) {
 
 studentSpecialtySuggestionDecisionsRouter.get(
   '/admin/student-specialty-suggestions',
-  requireAuthAllowUnverified,
+  requireReviewer,
   async (request, response) => {
-    requireAdmin(response);
+    const actor = adminActor(response);
     if (
       request.query.email !== undefined &&
       request.query.email !== 'pending'
@@ -316,28 +379,31 @@ studentSpecialtySuggestionDecisionsRouter.get(
       select: queuedSuggestionSelect,
     });
     response.set('Cache-Control', 'private, no-store').json(
-      pending.map(({ familyKey, serviceReference, ...suggestion }) => ({
-        ...suggestion,
-        domainId: catalogServiceDomainId(familyKey),
-        serviceId:
-          serviceReference === null ? null : 'hors-cesu-' + serviceReference,
-      })),
+      pending.map(
+        ({ familyKey, serviceReference, studentId, ...suggestion }) => ({
+          ...(!actor && { studentId }),
+          ...suggestion,
+          domainId: catalogServiceDomainId(familyKey),
+          serviceId:
+            serviceReference === null ? null : 'hors-cesu-' + serviceReference,
+        }),
+      ),
     );
   },
 );
 
 studentSpecialtySuggestionDecisionsRouter.post(
   '/admin/student-specialty-suggestions/:suggestionId/decision',
-  requireAuthAllowUnverified,
+  requireReviewer,
   async (request, response) => {
-    const admin = requireAdmin(response);
+    const actor = adminActor(response);
     const { suggestionId } = request.params;
     if (typeof suggestionId !== 'string' || !uuidRegex.test(suggestionId)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'suggestionId is invalid');
     }
     const suggestion = await recordDecision(
       suggestionId,
-      admin.id,
+      actor ?? getAuthUser(response).id,
       readDecision(request.body ?? {}),
     );
     const emailStatus = await emailDecision(
@@ -348,7 +414,7 @@ studentSpecialtySuggestionDecisionsRouter.post(
       id: suggestion.id,
       status: suggestion.status,
       reviewedAt: suggestion.reviewedAt,
-      reviewedById: suggestion.reviewedById,
+      ...(!actor && { reviewedById: suggestion.reviewedById }),
       emailStatus,
     });
   },

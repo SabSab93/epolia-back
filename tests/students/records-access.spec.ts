@@ -3,7 +3,7 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import app from '@/app';
 import { config, readAdminRecords } from '@/config/env';
-import { recordsFixture } from './records-fixture';
+import { recordsFixture } from '@root/tests/students/records-fixture';
 
 const records = recordsFixture();
 const base = '/api/admin/student-verifications';
@@ -96,4 +96,22 @@ it('binds a decision to one record and payload and never accepts extra operation
     requestId: id,
     status: 403,
   });
+});
+
+it('keeps hosted suggestions closed during records rollout and key removal', async () => {
+  jest.replaceProperty(config, 'nodeEnv', 'production');
+  jest.replaceProperty(config, 'adminRecords', {
+    ...records.access,
+    target: 'dev',
+  });
+  jest.replaceProperty(config, 'adminSuggestionsEnabled', false);
+  const path = '/api/admin/student-specialty-suggestions';
+  const review = path + '/' + randomUUID() + '/decision';
+  await request(app).get(path).expect(503);
+  await request(app).post(review).send({}).expect(503);
+  jest.replaceProperty(config, 'adminSuggestionsEnabled', true);
+  await request(app).get(path).expect(401);
+  jest.replaceProperty(config, 'adminRecords', undefined);
+  await request(app).get(path).expect(503);
+  await request(app).post(review).send({}).expect(503);
 });

@@ -280,9 +280,24 @@ model StudentSpecialtySuggestion {
   reviewer User?                    @relation("SpecialtySuggestionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   service  NonCesuServiceCandidate?  @relation(fields: [serviceReference], references: [reference], onDelete: Restrict)
 
+  actions StudentSuggestionAction[]
+
   @@unique([studentId, familyKey, nameKey])
   @@index([status, createdAt, id])
   @@map("student_specialty_suggestions")
+}
+
+// Internal Admin actors have no public account or foreign key to users.
+model StudentSuggestionAction {
+  requestId    String   @id @map("request_id") @db.Uuid
+  suggestionId String   @map("suggestion_id") @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  action       String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  suggestion   StudentSpecialtySuggestion @relation(fields: [suggestionId], references: [id], onDelete: Cascade)
+
+  @@index([suggestionId])
+  @@map("student_suggestion_actions")
 }
 
 model StudentProfile {

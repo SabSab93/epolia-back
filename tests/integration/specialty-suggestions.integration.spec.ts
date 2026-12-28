@@ -3,6 +3,7 @@ import { UserRole } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
+import { recordsFixture } from '@root/tests/students/records-fixture';
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
 import { sendEmail } from '@/modules/auth/email/email';
@@ -473,5 +474,165 @@ describeDatabase('Private specialty suggestions', () => {
       }),
     ).toBe(0);
     await submit(student.token).expect(403);
+  });
+
+  describe('Independent Admin accounts', () => {
+    const { sign, actor, access } = recordsFixture();
+    const base = '/api/admin/student-specialty-suggestions';
+    const scope = 'SERVICES';
+    const rejected = { status: 'REJECTED', reason: 'Outside the scope' };
+    beforeEach(() => {
+      jest.replaceProperty(config, 'adminRecords', access);
+      jest.spyOn(console, 'info').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('requires a scoped proof and limits the queue to moderation fields', async () => {
+      const admin = await createAccount(UserRole.ADMIN);
+      const {
+        body: { id },
+      } = await submit(student.token).expect(201);
+      for (const proof of [
+        'Bearer ' + admin.token,
+        sign(base),
+        sign(base, undefined, { scope, aud: 'epolia-back:dev' }),
+        sign(base, undefined, { scope, exp: 1 }),
+      ])
+        await request(app).get(base).set('Authorization', proof).expect(401);
+      const extra = base + '?studentId=' + student.id;
+      await request(app)
+        .get(extra)
+        .set('Authorization', sign(extra, undefined, { scope }))
+        .expect(403);
+      const page = await request(app)
+        .get(base)
+        .set('Authorization', sign(base, undefined, { scope }))
+        .expect(200);
+      const item = page.body.find((row: { id: string }) => row.id === id);
+      expect(item).toMatchObject({
+        status: 'PENDING',
+        domainId: catalogService.domainId,
+      });
+      expect(item).not.toHaveProperty('studentId');
+      expect(item).not.toHaveProperty('email');
+      expect(page.headers['cache-control']).toBe('private, no-store');
+      const path = base + '/' + id + '/decision';
+      const proof = sign(path, rejected, { scope, method: 'POST' });
+      await request(app)
+        .post(path)
+        .set('Authorization', proof)
+        .send({ ...rejected, reason: 'Changed' })
+        .expect(401);
+      expect(sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('keeps the original actor across a provider failure, replay and concurrent retries', async () => {
+      const email = await verifyStudentEmail();
+      const {
+        body: { id },
+      } = await submit(student.token).expect(201);
+      const path = base + '/' + id + '/decision';
+      const post = (proof: string) =>
+        request(app).post(path).set('Authorization', proof).send(rejected);
+      const grant = (sub: string) =>
+        sign(path, rejected, { scope, method: 'POST', sub });
+      const proof = grant(actor);
+      jest
+        .mocked(sendEmail)
+        .mockRejectedValueOnce(
+          new AppError(502, 'EMAIL_SEND_FAILED', 'Fixture'),
+        );
+      const original = await post(proof).expect(200);
+      expect(original.body).toMatchObject({ id, emailStatus: 'PENDING' });
+      expect(original.body).not.toHaveProperty('reviewedById');
+      await post(proof).expect(409);
+      const other = randomUUID();
+      const retries = await Promise.all([
+        post(grant(other)).expect(200),
+        post(grant(other)).expect(200),
+      ]);
+      for (const retry of retries)
+        expect(retry.body).toMatchObject({
+          reviewedAt: original.body.reviewedAt,
+          emailStatus: 'SENT',
+        });
+      expect(sendEmail).toHaveBeenCalledTimes(2);
+      expect(sendEmail).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          to: email,
+          text: expect.stringContaining(rejected.reason),
+        }),
+        'specialty-suggestion-decision/' + id,
+      );
+      const stored = await prisma.studentSpecialtySuggestion.findUniqueOrThrow({
+        where: { id },
+        include: { actions: true },
+      });
+      expect(stored.reviewedById).toBeNull();
+      expect(
+        stored.actions
+          .filter((a) => a.action === 'REJECTED')
+          .map((a) => a.actorId),
+      ).toEqual([actor]);
+      expect(
+        stored.actions
+          .filter((a) => a.action === 'EMAIL_RETRY')
+          .map((a) => a.actorId),
+      ).toEqual([other, other]);
+      expect(
+        JSON.stringify(jest.mocked(console.info).mock.calls),
+      ).not.toContain(rejected.reason);
+    });
+
+    it('commits only one of two incompatible signed decisions', async () => {
+      await verifyStudentEmail();
+      const {
+        body: { id, name },
+      } = await submit(student.token).expect(201);
+      const source = await prisma.nonCesuServiceCandidate.findUniqueOrThrow({
+        where: { reference: 166 },
+      });
+      const reference = 2147483002;
+      const path = base + '/' + id + '/decision';
+      const approved = {
+        status: 'APPROVED',
+        serviceId: 'hors-cesu-' + reference,
+      };
+      await prisma.nonCesuServiceCandidate.create({
+        data: { ...source, reference, label: name },
+      });
+      try {
+        const responses = await Promise.all(
+          [approved, rejected].map((body) =>
+            request(app)
+              .post(path)
+              .set(
+                'Authorization',
+                sign(path, body, { scope, method: 'POST', sub: randomUUID() }),
+              )
+              .send(body),
+          ),
+        );
+        expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+        const stored =
+          await prisma.studentSpecialtySuggestion.findUniqueOrThrow({
+            where: { id },
+            include: { actions: true },
+          });
+        expect(stored.status).toEqual(
+          responses.find((r) => r.status === 200)?.body.status,
+        );
+        expect(stored.actions.map((a) => a.action)).toEqual([stored.status]);
+        expect(stored.serviceReference).toBe(
+          stored.status === 'APPROVED' ? reference : null,
+        );
+        expect(sendEmail).toHaveBeenCalledTimes(1);
+      } finally {
+        await prisma.studentSpecialtySuggestion.deleteMany({ where: { id } });
+        await prisma.nonCesuServiceCandidate.delete({ where: { reference } });
+      }
+    });
   });
 });
