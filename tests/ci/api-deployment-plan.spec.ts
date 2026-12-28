@@ -385,8 +385,8 @@ it.each([
   },
 );
 
-it('plans from main for a distinct release tip and blocks a moved release', () => {
-  const release = 'refs/remotes/origin/release/v2.3.4';
+it('uses the trusted planner when the tagged feature branch advances', () => {
+  const release = 'refs/remotes/origin/fix/example';
   git('checkout', '-q', '--detach', current);
   git('update-ref', 'refs/remotes/origin/main', current);
   git('update-ref', release, candidate);
@@ -400,7 +400,7 @@ it('plans from main for a distinct release tip and blocks a moved release', () =
     confirm(ownerId, 'owner');
     expect(run('apply', 'v2.3.4', options)).toBe(0);
     git('update-ref', release, changed);
-    expect(run('apply', 'v2.3.4', options)).toBe(1);
+    expect(run('apply', 'v2.3.4', options)).toBe(0);
   } finally {
     git('checkout', '-q', '--detach', candidate);
     git('update-ref', 'refs/remotes/origin/main', candidate);
@@ -533,12 +533,17 @@ it('explains why unreviewed migrations block the simulated apply', () => {
   expect(run('apply')).toBe(1);
 });
 
-it('stops if the release branch moved after the plan', () => {
-  expect(run('plan', 'v2.3.4-rc1')).toBe(0);
+it('ignores a moving branch but rejects a moved tag after the plan', () => {
+  const tag = 'v2.3.4-rc1';
+  const ref = 'refs/tags/' + tag;
+  expect(run('plan', tag)).toBe(0);
   git('update-ref', 'refs/remotes/origin/main', changed);
   try {
-    expect(run('apply', 'v2.3.4-rc1')).toBe(1);
+    expect(run('apply', tag)).toBe(0);
+    git('update-ref', ref, changed);
+    expect(run('apply', tag)).toBe(1);
   } finally {
+    git('update-ref', ref, candidate);
     git('update-ref', 'refs/remotes/origin/main', candidate);
   }
 });

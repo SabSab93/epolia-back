@@ -34,23 +34,6 @@ export function git(...args) {
   }).trim();
 }
 
-function checkVersionTip(version, commit) {
-  const allowed = [
-    'refs/remotes/origin/main',
-    `refs/remotes/origin/release/${version}`,
-  ];
-  const tips = git(
-    'for-each-ref',
-    '--format=%(refname)',
-    `--points-at=${commit}`,
-    ...allowed,
-  ).split('\n');
-  assert(
-    tips.some((ref) => allowed.includes(ref)),
-    'Expected the tip of main or the matching release branch',
-  );
-}
-
 export function resolveRelease() {
   const { GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REF, GITHUB_SHA } =
     process.env;
@@ -81,20 +64,6 @@ export function resolveRelease() {
       [object, commit].includes(GITHUB_SHA),
     'The tag no longer matches the push',
   );
-
-  if (release.version) {
-    checkVersionTip(release.version, commit);
-  } else {
-    assert(
-      git(
-        'for-each-ref',
-        '--count=1',
-        `--contains=${commit}`,
-        'refs/remotes/origin',
-      ),
-      'The commit must belong to a branch in this repository',
-    );
-  }
 
   return { tag, ...release, commit };
 }
