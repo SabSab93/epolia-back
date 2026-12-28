@@ -13,14 +13,37 @@ function reply(data: unknown, origin = dev) {
   });
 }
 
-function mockDev(probe = reply(health), page = reply(directory)) {
+function preflight(
+  origin: string,
+  methods = 'GET, POST',
+  headers = 'Authorization, Content-Type',
+  status = 204,
+) {
+  return new Response(null, {
+    status,
+    headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': methods,
+      'Access-Control-Allow-Headers': headers,
+    },
+  });
+}
+
+function mockDev(
+  probe = reply(health),
+  page = reply(directory),
+  options = preflight(dev),
+  unknown = preflight(dev),
+) {
   return jest
     .spyOn(globalThis, 'fetch')
     .mockRejectedValue(new Error('Unexpected request'))
     .mockResolvedValueOnce(probe)
+    .mockResolvedValueOnce(unknown)
     .mockResolvedValueOnce(reply(health))
     .mockResolvedValueOnce(reply(catalog))
-    .mockResolvedValueOnce(page);
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(options);
 }
 
 describe('shared DEV API check', () => {
@@ -29,7 +52,7 @@ describe('shared DEV API check', () => {
   it('distinguishes a DEV check from a PP check', async () => {
     const calls = mockDev();
     await expect(checkSharedApi(['dev'])).resolves.toMatch('PP not checked');
-    expect(calls).toHaveBeenCalledTimes(4);
+    expect(calls).toHaveBeenCalledTimes(6);
   });
 
   it.each([
@@ -47,11 +70,39 @@ describe('shared DEV API check', () => {
     const calls = mockDev(Response.json(health))
       .mockResolvedValueOnce(reply(health, pp))
       .mockResolvedValueOnce(reply([...catalog].reverse(), pp))
-      .mockResolvedValueOnce(reply(directory, pp));
+      .mockResolvedValueOnce(reply(directory, pp))
+      .mockResolvedValueOnce(preflight(pp));
     await expect(checkSharedApi(['pp', pp])).resolves.toMatch('DEV and PP');
-    const origins = ['https://unlisted.invalid', dev, dev, dev, pp, pp, pp];
+    const origins = [
+      'https://unlisted.invalid',
+      'https://unlisted.invalid',
+      dev,
+      dev,
+      dev,
+      dev,
+      pp,
+      pp,
+      pp,
+      pp,
+    ];
     expect(calls).toHaveBeenCalledTimes(origins.length);
     calls.mock.calls.forEach(([url, opts], i) => {
+      if ([1, 5, 9].includes(i)) {
+        expect(url).toBe(api + '/student-specialty-suggestions');
+        expect(opts).toMatchObject({
+          method: 'OPTIONS',
+          credentials: 'omit',
+          redirect: 'error',
+          cache: 'no-store',
+        });
+        expect(opts?.body).toBeUndefined();
+        expect(opts?.headers).toEqual({
+          Origin: origins[i],
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'authorization,content-type',
+        });
+        return;
+      }
       expect([
         api + '/health',
         api + '/domains',
@@ -65,6 +116,35 @@ describe('shared DEV API check', () => {
         Accept: 'application/json',
       });
     });
+  });
+
+  it.each([
+    preflight('*'),
+    preflight(pp),
+    preflight(dev, 'GET'),
+    preflight(dev, 'POST', 'Content-Type'),
+    preflight(dev, 'POST', 'Authorization'),
+    preflight(dev, 'POST', 'Authorization,Content-Type', 403),
+  ])(
+    'blocks an incomplete preflight even if reads succeed (%#)',
+    async (options) => {
+      mockDev(undefined, undefined, options);
+      await expect(checkSharedApi(['dev'])).rejects.toThrow(
+        'CORS preflight denied',
+      );
+    },
+  );
+
+  it('refuses preflight access from an unrelated site', async () => {
+    mockDev(
+      undefined,
+      undefined,
+      undefined,
+      preflight('https://unlisted.invalid'),
+    );
+    await expect(checkSharedApi(['dev'])).rejects.toThrow(
+      'Unexpected CORS preflight',
+    );
   });
 
   it.each([
@@ -103,7 +183,8 @@ describe('shared DEV API check', () => {
       mockDev()
         .mockResolvedValueOnce(reply(health, pp))
         .mockResolvedValueOnce(response)
-        .mockResolvedValueOnce(reply(directory, pp));
+        .mockResolvedValueOnce(reply(directory, pp))
+        .mockResolvedValueOnce(preflight(pp));
       await expect(checkSharedApi(['pp', pp])).rejects.toThrow(reason);
     },
   );

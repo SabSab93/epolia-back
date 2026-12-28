@@ -22,10 +22,51 @@ async function read(
     // A single configured origin can be returned even for a different caller.
     assert(allowed !== '*' && allowed !== origin, 'Unexpected CORS access');
   } else {
-    assert(allowed === origin, `${path}: origin not allowed`);
+    assert(allowed === origin, `${path}: origin not allowed for ${origin}`);
   }
   const body: unknown = await response.json();
   return body;
+}
+
+// Ask the browser's preflight question without sending a credential or a POST.
+async function checkPreflight(origin: string) {
+  const response = await fetch(devApi + '/api/student-specialty-suggestions', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization,content-type',
+    },
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(90_000),
+  });
+  const allowed = response.headers.get('access-control-allow-origin');
+  if (origin === unrelatedOrigin) {
+    assert(
+      allowed !== '*' && allowed !== origin,
+      'Unexpected CORS preflight access',
+    );
+    return;
+  }
+  const methods = response.headers
+    .get('access-control-allow-methods')
+    ?.split(',')
+    .map((value) => value.trim());
+  const headers = response.headers
+    .get('access-control-allow-headers')
+    ?.toLowerCase()
+    .split(',')
+    .map((value) => value.trim());
+  assert(
+    response.ok &&
+      allowed === origin &&
+      methods?.includes('POST') &&
+      headers?.includes('authorization') &&
+      headers.includes('content-type'),
+    'CORS preflight denied for ' + origin,
+  );
 }
 
 async function checkOrigin(origin: string) {
@@ -49,6 +90,7 @@ async function checkOrigin(origin: string) {
       (page.nextCursor === null || typeof page.nextCursor === 'string'),
     'Invalid directory response',
   );
+  await checkPreflight(origin);
   return domains
     .map((domain) => {
       const id: unknown = domain?.id;
@@ -78,6 +120,7 @@ export async function checkSharedApi(args: string[]) {
   }
 
   await read('/health', unrelatedOrigin);
+  await checkPreflight(unrelatedOrigin);
   const dev = await checkOrigin(devOrigin);
   if (target === 'dev')
     return `DEV OK (${dev.length} domains). PP not checked.`;

@@ -41,7 +41,7 @@ const requireReviewer = adminAccess(
         req.body === undefined &&
         keys.every((key) => key === 'after' || key === 'email')
       );
-    const body = req.body;
+    const body: Record<string, unknown> | undefined = req.body;
     return (
       req.method === 'POST' &&
       !keys.length &&
