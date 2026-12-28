@@ -60,7 +60,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Recheck the tag and release branch after the tests and queue
+      - name: Recheck the tag and commit after the tests and queue
         run: node scripts/resolve-release-tag.mjs
 
       - name: Sign in to GitHub Container Registry

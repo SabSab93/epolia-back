@@ -114,24 +114,15 @@ it('allows a stable tag on main without a release branch or a prior candidate', 
 });
 
 it.each([
-  ['v3.0.0', 'v3.0.0', 'target=prod\nversion=v3.0.0'],
-  ['v4.0.0-rc2', 'v4.0.0', 'target=test\nversion=v4.0.0\nrc=2'],
-])(
-  'requires the matching release tip for %s outside main',
-  (tag, version, fields) => {
-    const branch = `refs/remotes/origin/release/${version}`;
-    git('tag', tag, feature);
-    git('update-ref', 'refs/remotes/origin/release/v9.0.0', feature);
-    expect(run(tag, feature)).toEqual(rejected);
-    git('update-ref', branch, feature);
-    expect(run(tag, feature)).toEqual({
-      status: 0,
-      outputs: `${fields}\ncommit=${feature}\n`,
-    });
-    git('update-ref', branch, git('rev-parse', 'HEAD'));
-    expect(run(tag, feature)).toEqual(rejected);
-  },
-);
+  ['v3.0.0', 'target=prod\nversion=v3.0.0'],
+  ['v4.0.0-rc2', 'target=test\nversion=v4.0.0\nrc=2'],
+])('accepts %s on any commit of a feature branch', (tag, fields) => {
+  git('tag', tag, feature);
+  expect(run(tag, feature)).toEqual({
+    status: 0,
+    outputs: fields + '\ncommit=' + feature + '\n',
+  });
+});
 
 it.each([
   'Test-229-rc0',
@@ -170,8 +161,11 @@ it('rejects branch events, releases, updates, deletions and mismatched commits',
   expect(run(tag, feature)).toEqual(rejected);
 });
 
-it('rejects feature commits missing from all branches of the origin repository', () => {
+it('accepts a tag pushed without its local branch', () => {
   const local = git('commit-tree', 'HEAD^{tree}', '-m', 'unpublished');
   git('tag', 'test-222-rc3', local);
-  expect(run('test-222-rc3', local)).toEqual(rejected);
+  expect(run('test-222-rc3', local)).toEqual({
+    status: 0,
+    outputs: 'target=test\nissue=222\nrc=3\ncommit=' + local + '\n',
+  });
 });

@@ -178,11 +178,13 @@ Les pull requests vers `main` et les pushes sur `main` déclenchent les [contrô
 
 Le [workflow des tags](.github/workflows/release-tag.yml) prépare une image de l’API sans déployer. Le commit marqué doit contenir les deux workflows et les scripts de contrôle et de publication doivent être présents sur `main`.
 
-| Tag du Back | Cible | Commit à marquer |
-| --- | --- | --- |
-| `test-photo`, `test-224-rc1` | DEV, test de fonctionnalité | Tout commit présent sur une branche poussée. |
-| `v2.3.4-rc0` | DEV, version candidate | Dernier commit de `main` ou de `release/v2.3.4`. |
-| `v2.3.4` | PROD simulée | Même règle de branche, sans passage préalable obligatoire par un candidat. |
+Le tag peut viser un commit de `main`, de `release/...` ou de toute autre branche. Pousser le tag seul suffit. La CI teste le commit désigné, même si la branche avance.
+
+| Tag du Back | Cible |
+| --- | --- |
+| `test-photo`, `test-224-rc1` | DEV, test de fonctionnalité |
+| `v2.3.4-rc0` | DEV, version candidate |
+| `v2.3.4` | PROD simulée, sans candidat préalable obligatoire |
 
 Le Back a deux cibles, DEV et PROD. La cible technique `test` désigne la DEV. Les sites Front DEV et PP appellent cette même API. Prévenir l’équipe sur Teams avant de changer la DEV. La coordination est manuelle.
 
