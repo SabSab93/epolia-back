@@ -8,6 +8,7 @@ on:
       - .github/workflows/rollback-rehearsal.yml
       - .github/workflows/rollback.yml
       - scripts/release-rollback.mjs
+      - scripts/vercel-rollback.mjs
       - scripts/release-compatibility.mjs
       - tests/ci/rehearse-rollback.mjs
       - tests/ci/fixtures/rollback.mjs

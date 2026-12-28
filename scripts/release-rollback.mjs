@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { checkClient, checkClients } from './release-compatibility.mjs';
+import { destination, restoreVercel } from './vercel-rollback.mjs';
 import { identifyTag } from './resolve-release-tag.mjs';
 
 const workflows = {
@@ -53,7 +54,13 @@ export async function github(path, method = 'GET', body) {
   return response.json();
 }
 
-export async function rollback(step, env, api, inventory) {
+export async function rollback(
+  step,
+  env,
+  api,
+  inventory,
+  restore = restoreVercel,
+) {
   const repo = env.GITHUB_REPOSITORY;
   const workflow = workflows[repo];
   const target = env.TARGET;
@@ -65,6 +72,8 @@ export async function rollback(step, env, api, inventory) {
     'Invalid target',
   );
   const prod = target === 'prod';
+  const live = env.LIVE === 'true';
+  const siteName = live ? destination(repo, target)[1] : null;
   const base = 'https://github.com/' + repo;
   const output = (key, value) =>
     appendFileSync(env.GITHUB_OUTPUT, key + '=' + value + '\n');
@@ -115,7 +124,8 @@ export async function rollback(step, env, api, inventory) {
       if (
         event === 'workflow_dispatch' &&
         (run.head_branch !== 'main' ||
-          run.display_title !== 'Rollback / ' + target + ' / apply')
+          run.display_title !==
+            'Rollback / ' + target + (live ? ' / restore' : ' / apply'))
       )
         continue;
       // A failed retry must not hide an earlier successful Apply in the same run.
@@ -145,6 +155,22 @@ export async function rollback(step, env, api, inventory) {
         j.name.split(' / ').at(-1) === 'Execute Apply' &&
         j.conclusion === 'success',
     );
+    if (live && kind === 'Delivered') {
+      const publications =
+        target === 'pp'
+          ? ['Publish to epolia-pp']
+          : ['Publish the verified Admin version to the selected environment'];
+      if (target === 'dev')
+        publications.push(
+          'Publish the protected Admin DEV preview and verify its alias',
+        );
+      assert(
+        apply?.steps.some(
+          (s) => s.conclusion === 'success' && publications.includes(s.name),
+        ),
+        'Missing real publication',
+      );
+    }
     const proof = apply?.steps.filter(
       (s) => s.name.startsWith(kind + ' ') && s.conclusion === 'success',
     );
@@ -234,7 +260,7 @@ export async function rollback(step, env, api, inventory) {
     const body = pr
       ? [
           marker,
-          '### Rollback · Simulation PROD',
+          live ? '### Rollback · PROD' : '### Rollback · Simulation PROD',
           '',
           '**' + repo + '** · `' + active.tag + '` → `' + previous.tag + '`',
           '',
@@ -269,7 +295,7 @@ export async function rollback(step, env, api, inventory) {
       if (keep) linked = true;
       const desired = keep
         ? body
-        : '<!-- epolia-retired-rollback -->\nSimulation expirée. Consulter la dernière livraison validée.';
+        : '<!-- epolia-retired-rollback -->\nLien expiré. Consulter la dernière livraison validée.';
       if (comment.body !== desired)
         await api('issues/comments/' + comment.id, 'PATCH', desired);
     }
@@ -319,37 +345,83 @@ export async function rollback(step, env, api, inventory) {
     assert(pr, 'No matching active release PR. Start a new plan from Actions.');
   }
   const test = prod ? 'prod' : 'test';
-  const baseline = inventory[test];
-  assert(
-    baseline.costInCents === 0 &&
-      (prod
-        ? baseline.simulation.backup === 'ready'
-        : baseline.simulation.database === 'dev'),
-    'Unknown target or backup',
-  );
-  const capabilities = previous.contract?.split(',') ?? baseline.capabilities;
-  const clients = checkClients(
-    test,
-    baseline,
-    inventory.requirements,
-    capabilities,
-  );
-  if (!previous.contract) {
-    const product = workflow === 'web-release.yml' ? 'Front' : 'Admin';
-    const version =
-      product === 'Front' && target === 'dev'
-        ? JSON.parse(
-            Buffer.from(
-              (await api('contents/package.json?ref=' + previous.commit))
-                .content,
-              'base64',
-            ),
-          ).version
-        : previous.tag.replace(/^(dev-|pp-)?v/, '').split('-')[0];
+  let baseline = null;
+  let clients = [];
+  if (live) {
+    const admin = workflow === 'admin-release.yml';
+    async function readManifest(release, path) {
+      const file = await api('contents/' + path + '?ref=' + release.commit);
+      return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+    }
+    async function requirements(release) {
+      const app = await readManifest(
+        release,
+        admin ? 'dashboard/package.json' : 'package.json',
+      );
+      assert.equal(
+        app.version,
+        release.tag.replace(/^(dev-|pp-)?v/, '').split('-')[0],
+        'Release version mismatch',
+      );
+      if (!admin) return ['directory'];
+      return (await readManifest(release, 'server/package.json'))
+        .requiredApiCapabilities;
+    }
+    const capabilities = await requirements(current);
+    const required = await requirements(previous);
+    const version = previous.tag.replace(/^(dev-|pp-)?v/, '').split('-')[0];
+    const product = admin ? 'Admin' : 'Front';
     clients.push(
-      'Restore ' +
-        checkClient(product, version, inventory.requirements, capabilities),
+      checkClient(
+        product,
+        version,
+        { [product]: { [version]: required } },
+        capabilities,
+      ),
     );
+  } else {
+    baseline = inventory[test];
+    assert(
+      baseline.costInCents === 0 &&
+        (prod
+          ? baseline.simulation.backup === 'ready'
+          : baseline.simulation.database === 'dev'),
+      'Unknown target or backup',
+    );
+    const capabilities = previous.contract?.split(',') ?? baseline.capabilities;
+    clients = checkClients(
+      test,
+      baseline,
+      inventory.requirements,
+      capabilities,
+    );
+    if (!previous.contract) {
+      const product = workflow === 'web-release.yml' ? 'Front' : 'Admin';
+      async function manifest(path) {
+        const file = await api('contents/' + path + '?ref=' + previous.commit);
+        return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+      }
+      const version =
+        product === 'Front' && target === 'dev'
+          ? (await manifest('package.json')).version
+          : previous.tag.replace(/^(dev-|pp-)?v/, '').split('-')[0];
+      let requirements = inventory.requirements;
+      // Historical rehearsals predate the Admin server. New releases carry
+      // their own contract at the exact revision recorded by Execute Apply.
+      if (product === 'Admin' && !requirements.Admin?.[version]) {
+        const dashboard = await manifest('dashboard/package.json');
+        assert.equal(
+          dashboard.version,
+          version,
+          'Admin release version mismatch',
+        );
+        const server = await manifest('server/package.json');
+        requirements = { Admin: { [version]: server.requiredApiCapabilities } };
+      }
+      clients.push(
+        'Restore ' + checkClient(product, version, requirements, capabilities),
+      );
+    }
   }
   const diff = await api('compare/' + previous.commit + '...' + current.commit);
   assert(diff.status === 'ahead', 'Expected the previous validated ancestor');
@@ -376,6 +448,7 @@ export async function rollback(step, env, api, inventory) {
     actor: env.GITHUB_ACTOR,
     main: env.GITHUB_SHA,
     clients,
+    siteName,
     baseline,
   };
   const key = fingerprint(plan);
@@ -383,7 +456,9 @@ export async function rollback(step, env, api, inventory) {
     (await api('actions/runs/' + env.GITHUB_RUN_ID + '/approvals')).filter(
       (a) =>
         a.state === 'approved' &&
-        a.environments.some((e) => e.name === 'prod-simulation'),
+        a.environments.some(
+          (e) => e.name === (live ? 'prod' : 'prod-simulation'),
+        ),
     );
   if (step === 'plan') {
     if (prod) assert(!(await approvals()).length, 'Expected a new approval');
@@ -394,7 +469,9 @@ export async function rollback(step, env, api, inventory) {
       );
     summary(
       [
-        '## Execute Plan · Simulation only',
+        live
+          ? '## Execute Plan · Restore ' + siteName
+          : '## Execute Plan · Simulation only',
         repo + ' / ' + target,
         '- Active: ' +
           current.tag +
@@ -417,8 +494,11 @@ export async function rollback(step, env, api, inventory) {
           '...' +
           current.commit +
           ')',
-        '- Simulated compatibility: ' + clients.join(', '),
-        '- No deployment, database write or reverse migration.',
+        (live ? '- Compatible requirements: ' : '- Simulated compatibility: ') +
+          clients.join(', '),
+        live
+          ? '- Switch the active domain only. No database write or migration.'
+          : '- No deployment, database write or reverse migration.',
         prod
           ? 'Delivery `' +
             current.delivery +
@@ -426,7 +506,9 @@ export async function rollback(step, env, api, inventory) {
             (pr ? 'Release PR #' + pr : 'Direct Actions run') +
             '. Review this plan before approving Execute Apply.'
           : env.CONFIRM
-            ? 'Confirmation accepted. Execute Apply will simulate the rollback.'
+            ? live
+              ? 'Confirmation accepted. Execute Apply will switch the live domain.'
+              : 'Confirmation accepted. Execute Apply will simulate the rollback.'
             : 'Use Run workflow on main with the same account, target and confirmation code `' +
               key +
               '`.',
@@ -440,6 +522,22 @@ export async function rollback(step, env, api, inventory) {
     const reviews = await approvals();
     assert(reviews.length === 1, 'Manual approval required');
     await authorize(reviews[0].user.login);
+    if (live)
+      assert.equal(
+        reviews[0].user.login,
+        'SabSab93',
+        'Admin owner approval required',
+      );
+  } else assert(env.CONFIRM === key, 'Manual confirmation required');
+  if (live) {
+    summary(
+      'Checking Vercel before switching ' +
+        siteName +
+        '. If Apply fails, verify the domain before retrying.',
+    );
+    await restore(env, current, previous);
+  }
+  if (prod) {
     // The recorded restore blocks replay even if GitHub comments are unavailable.
     try {
       await synchronize(null);
@@ -448,7 +546,7 @@ export async function rollback(step, env, api, inventory) {
         'Could not retire the PR shortcut. Check the release comments.\n',
       );
     }
-  } else assert(env.CONFIRM === key, 'Manual confirmation required');
+  }
   output(
     'receipt',
     [previous.tag, previous.image, previous.commit, previous.contract]
@@ -456,13 +554,15 @@ export async function rollback(step, env, api, inventory) {
       .join(' / '),
   );
   summary(
-    '## Execute Apply · Simulation only\nRestored ' +
-      previous.tag +
-      ' in ' +
-      repo +
-      ' / ' +
-      target +
-      '. No host or database changed.',
+    live
+      ? '## Execute Apply · Restored ' + previous.tag + ' on ' + siteName
+      : '## Execute Apply · Simulation only\nRestored ' +
+          previous.tag +
+          ' in ' +
+          repo +
+          ' / ' +
+          target +
+          '. No host or database changed.',
   );
 }
 
