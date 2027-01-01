@@ -191,8 +191,10 @@ databaseTests('Email verification with PostgreSQL', () => {
     const other = await createUser();
     await sendVerificationEmail(user);
     await skipCooldown(user.id);
-    const result = await correctAddress(user, other.email).expect(409);
-    expect(result.body.code).toBe('EMAIL_ALREADY_USED');
+    const unchanged = await correctAddress(user, user.email).expect(400);
+    const result = await correctAddress(user, other.email).expect(400);
+    expect(result.body).toEqual(unchanged.body);
+    expect(result.body.code).toBe('VALIDATION_ERROR');
     expect(await outcome(user, lastSentCode())).toBe('VERIFIED');
   });
 
@@ -271,7 +273,7 @@ databaseTests('Email verification with PostgreSQL', () => {
       results.every(
         (result) =>
           result === 'EMAIL_VERIFICATION_CODE_INVALID' ||
-          result === 'EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS',
+          result === 'EMAIL_VERIFICATION_CODE_EXPIRED',
       ),
     ).toBe(true);
     const stored = await prisma.emailVerificationCode.findFirstOrThrow({
@@ -280,9 +282,7 @@ databaseTests('Email verification with PostgreSQL', () => {
     });
     expect(stored.attempts).toBe(5);
     // The right code no longer works: a new one must be requested.
-    expect(await outcome(user, code)).toBe(
-      'EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS',
-    );
+    expect(await outcome(user, code)).toBe('EMAIL_VERIFICATION_CODE_EXPIRED');
     expect(await emailVerifiedAt(user.id)).toBeNull();
   });
 
@@ -291,16 +291,11 @@ databaseTests('Email verification with PostgreSQL', () => {
     await sendVerificationEmail(user);
     const code = lastSentCode();
 
-    const remaining: unknown[] = [];
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      try {
-        await verifyEmailCode(user, wrongCode(code));
-      } catch (error) {
-        remaining.push((error as AppError).details?.attemptsRemaining);
-      }
+      expect(await outcome(user, wrongCode(code))).toBe(
+        'EMAIL_VERIFICATION_CODE_INVALID',
+      );
     }
-
-    expect(remaining).toEqual([4, 3, 2, 1]);
     expect(await outcome(user, code)).toBe('VERIFIED');
     expect(await emailVerifiedAt(user.id)).toBeInstanceOf(Date);
   });
@@ -314,9 +309,7 @@ databaseTests('Email verification with PostgreSQL', () => {
       await outcome(user, wrong);
     }
 
-    expect(await outcome(user, wrong)).toBe(
-      'EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS',
-    );
+    expect(await outcome(user, wrong)).toBe('EMAIL_VERIFICATION_CODE_EXPIRED');
   });
 
   it('confirms the address once when the right code is sent twice at the same time', async () => {

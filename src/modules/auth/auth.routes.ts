@@ -2,7 +2,7 @@ import { AccountStatus, Prisma, UserRole } from '@prisma/client';
 import { Router } from 'express';
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
-import { assertAdult, parseAdultBirthDate } from '@/modules/auth/age';
+import { isAdult, parseAdultBirthDate } from '@/modules/auth/age';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { changePassword } from '@/modules/auth/change-password';
 import {
@@ -13,7 +13,10 @@ import {
   sendVerificationEmail,
   verificationCooldown,
 } from '@/modules/auth/email/email-verification';
-import { readNewCredentials } from '@/modules/auth/new-credentials';
+import {
+  emailInputError,
+  readNewCredentials,
+} from '@/modules/auth/new-credentials';
 import { passwordRecoveryRouter } from '@/modules/auth/password-recovery.routes';
 import {
   dummyPasswordHash,
@@ -128,7 +131,7 @@ authRouter.post('/auth/register', async (request, response) => {
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      throw new AppError(409, 'EMAIL_ALREADY_USED', 'Email already used');
+      throw emailInputError();
     }
 
     throw error;
@@ -192,16 +195,15 @@ authRouter.post('/auth/login', async (request, response) => {
     user?.passwordHash ?? dummyPasswordHash,
   );
 
-  if (!user?.passwordHash || !passwordMatches) {
+  // Always verify a password before exposing a single login refusal.
+  if (
+    !user?.passwordHash ||
+    !passwordMatches ||
+    user.status !== AccountStatus.ACTIVE ||
+    (!user.roles.some(({ role }) => role === UserRole.ADMIN) &&
+      !isAdult(user.birthDate))
+  ) {
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
-  }
-
-  if (user.status !== AccountStatus.ACTIVE) {
-    throw new AppError(403, 'ACCOUNT_NOT_ACTIVE', 'Account is not active');
-  }
-
-  if (!user.roles.some(({ role }) => role === UserRole.ADMIN)) {
-    assertAdult(user.birthDate);
   }
   response.status(200).json(createSession(user));
 });

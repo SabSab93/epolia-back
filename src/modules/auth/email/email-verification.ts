@@ -2,6 +2,7 @@ import { AccountStatus, Prisma } from '@prisma/client';
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { config } from '@/config/env';
 import { AppError } from '@/errors/app-error';
+import { emailInputError } from '@/modules/auth/new-credentials';
 import { sendEmail } from '@/modules/auth/email/email';
 import { prisma } from '@/prisma/client';
 
@@ -44,30 +45,18 @@ const rateLimitedError = (retryAfterSeconds?: number) =>
   new AppError(
     429,
     'EMAIL_VERIFICATION_RATE_LIMITED',
-    'Too many confirmation e-mails requested, try again later',
+    'Please try again later',
     retryAfterSeconds ? { retryAfterSeconds } : undefined,
   );
 
 const lockedError = () =>
-  new AppError(
-    403,
-    'EMAIL_VERIFICATION_LOCKED',
-    'Too many wrong confirmation codes on this account, contact support',
-  );
+  new AppError(403, 'EMAIL_VERIFICATION_LOCKED', 'Contact support to continue');
 
-const expiredError = () =>
+const newCodeRequired = () =>
   new AppError(
     410,
     'EMAIL_VERIFICATION_CODE_EXPIRED',
-    'The confirmation code has expired, request a new one',
-  );
-
-// 410 like an expired code: this code is gone, a new one can be requested at once.
-const tooManyAttemptsError = () =>
-  new AppError(
-    410,
-    'EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS',
-    'Too many attempts with this code, request a new one',
+    'Request a new confirmation code',
   );
 
 function cooldownSeconds(createdAt: Date | undefined, now: Date) {
@@ -179,7 +168,7 @@ async function createCodeWithinLimits(
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      throw new AppError(409, 'EMAIL_ALREADY_USED', 'Email already used');
+      throw emailInputError();
     }
     // Another request created a code at the same moment: the cooldown applies.
     if (
@@ -305,28 +294,25 @@ export async function verifyEmailCode(
     select: { id: true, codeHash: true, attempts: true },
   });
   if (!record) {
-    throw expiredError();
+    throw newCodeRequired();
   }
   if (record.attempts >= maxCodeAttempts) {
-    throw tooManyAttemptsError();
+    throw newCodeRequired();
   }
 
   const counted = await countAttempt(record.id);
   if (!counted) {
-    throw tooManyAttemptsError();
+    throw newCodeRequired();
   }
 
   if (!sameHash(record.codeHash, hashCode(user.id, code))) {
-    const attemptsRemaining = maxCodeAttempts - counted.attempts;
-    // The last wrong attempt says at once that a new code is needed.
-    if (attemptsRemaining <= 0) {
-      throw tooManyAttemptsError();
+    if (counted.attempts >= maxCodeAttempts) {
+      throw newCodeRequired();
     }
     throw new AppError(
       400,
       'EMAIL_VERIFICATION_CODE_INVALID',
       'The confirmation code is incorrect',
-      { attemptsRemaining },
     );
   }
 
@@ -339,7 +325,7 @@ export async function verifyEmailCode(
       data: { usedAt: now },
     });
     if (consumed.count === 0) {
-      throw expiredError();
+      throw newCodeRequired();
     }
     // The address may have changed since the code was sent: nothing is
     // confirmed then, and the code stays unused (the error rolls back).
@@ -348,7 +334,7 @@ export async function verifyEmailCode(
       data: { emailVerifiedAt: now },
     });
     if (verified.count === 0) {
-      throw expiredError();
+      throw newCodeRequired();
     }
   });
 }

@@ -7,10 +7,18 @@ import {
   maxLength,
 } from '@/validation/input-limits';
 
+export function emailInputError() {
+  return new AppError(
+    400,
+    'VALIDATION_ERROR',
+    'Check the email address and try again',
+  );
+}
+
 export function readEmail(email: unknown) {
   assertTextLimits(email, 'email', maxLength.email);
   if (typeof email !== 'string' || !emailRegex.test(email.trim())) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'A valid email is required');
+    throw emailInputError();
   }
   return email.trim().toLowerCase();
 }

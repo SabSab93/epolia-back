@@ -346,8 +346,12 @@ describe('Email verification routes', () => {
 
       const response = await resend();
 
-      expect(response.status).toBe(502);
-      expect(response.body.code).toBe('EMAIL_SEND_FAILED');
+      expect(response.status).toBe(503);
+      expect(response.body).toEqual({
+        status: 503,
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+        message: 'Please try again later',
+      });
       // The unsent code is removed so it does not count against the limit.
       expect(prismaMock.emailVerificationCode.delete).toHaveBeenCalledWith({
         where: { id: 'new-code-id' },
@@ -368,8 +372,12 @@ describe('Email verification routes', () => {
 
       const response = await resend();
 
-      expect(response.status).toBe(502);
-      expect(response.body.code).toBe('EMAIL_SEND_FAILED');
+      expect(response.status).toBe(503);
+      expect(response.body).toEqual({
+        status: 503,
+        code: 'EMAIL_SERVICE_UNAVAILABLE',
+        message: 'Please try again later',
+      });
     });
 
     it('treats a simultaneous request as rate limited', async () => {
@@ -441,7 +449,7 @@ describe('Email verification routes', () => {
       expect(prismaMock.emailVerificationCode.update).not.toHaveBeenCalled();
     });
 
-    it('counts the attempt before comparing and returns the attempts left', async () => {
+    it('counts the attempt before comparing without revealing the counter', async () => {
       prismaMock.emailVerificationCode.findFirst.mockResolvedValue(
         storedCode(),
       );
@@ -453,7 +461,6 @@ describe('Email verification routes', () => {
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({
-        attemptsRemaining: 4,
         status: 400,
         code: 'EMAIL_VERIFICATION_CODE_INVALID',
         message: 'The confirmation code is incorrect',
@@ -482,7 +489,7 @@ describe('Email verification routes', () => {
       const response = await verify('123456');
 
       expect(response.status).toBe(410);
-      expect(response.body.code).toBe('EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS');
+      expect(response.body.code).toBe('EMAIL_VERIFICATION_CODE_EXPIRED');
       expect(response.body).not.toHaveProperty('attemptsRemaining');
     });
 
@@ -495,7 +502,7 @@ describe('Email verification routes', () => {
       const response = await verify(code);
 
       expect(response.status).toBe(410);
-      expect(response.body.code).toBe('EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS');
+      expect(response.body.code).toBe('EMAIL_VERIFICATION_CODE_EXPIRED');
       expect(prismaMock.emailVerificationCode.update).not.toHaveBeenCalled();
       expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
     });
@@ -510,7 +517,7 @@ describe('Email verification routes', () => {
       const response = await verify(code);
 
       expect(response.status).toBe(410);
-      expect(response.body.code).toBe('EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS');
+      expect(response.body.code).toBe('EMAIL_VERIFICATION_CODE_EXPIRED');
       expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
     });
 

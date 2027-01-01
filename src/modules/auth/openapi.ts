@@ -98,7 +98,7 @@ export const authPaths = {
           description: 'Accepted regardless of eligibility or delivery limits',
         },
         400: { description: 'Invalid email format' },
-        503: { description: 'Recovery delivery is not configured' },
+        503: { description: 'EMAIL_SERVICE_UNAVAILABLE: try again later' },
       },
     },
   },
@@ -172,10 +172,8 @@ export const authPaths = {
             'TERMS_ACCEPTANCE_REQUIRED: terms must be accepted. ' +
             'TERMS_VERSION_INVALID: submitted terms version does not match the current version.',
         },
-        409: { description: 'Email already used' },
         503: {
-          description:
-            'REGISTRATION_TERMS_UNAVAILABLE: no terms version configured',
+          description: 'REGISTRATION_TERMS_UNAVAILABLE: try again later',
         },
       },
     },
@@ -213,9 +211,9 @@ export const authPaths = {
             'User logged in. `user.emailVerified` is read from the database.',
         },
         400: { description: 'Validation error' },
-        401: { description: 'Invalid email or password' },
-        403: {
-          description: 'Account inactive, missing birth date or age below 18',
+        401: {
+          description:
+            'INVALID_CREDENTIALS: check your login details and try again',
         },
       },
     },
@@ -262,8 +260,7 @@ export const authPaths = {
         401: { description: 'Authentication required or session expired' },
         403: { description: 'Inactive, underage or unverified account' },
         429: {
-          description:
-            'RATE_LIMITED after 10 incorrect current passwords in the last 15 minutes on this account. Login is unaffected.',
+          description: 'RATE_LIMITED: try again later. Login is unaffected.',
         },
       },
     },
@@ -439,25 +436,27 @@ export const authPaths = {
             },
           },
         },
-        400: { description: 'VALIDATION_ERROR: invalid or unchanged address' },
+        400: {
+          description:
+            'VALIDATION_ERROR: check the email address and try again',
+        },
         401: { description: 'UNAUTHORIZED' },
         403: {
           description: 'Account not eligible or EMAIL_VERIFICATION_LOCKED',
         },
         409: {
-          description:
-            'EMAIL_ALREADY_VERIFIED, EMAIL_ALREADY_USED or EMAIL_CHANGED',
+          description: 'EMAIL_ALREADY_VERIFIED or EMAIL_CHANGED',
         },
         429: {
           description:
-            'EMAIL_VERIFICATION_RATE_LIMITED: one minute between sends and at most five per day. retryAfterSeconds is provided during the one-minute cooldown.',
+            'EMAIL_VERIFICATION_RATE_LIMITED: try again later. Use retryAfterSeconds when provided.',
         },
       },
     },
     post: {
       summary: 'Send a new e-mail confirmation code',
       description:
-        'Sends a 6-digit code valid 10 minutes. The new code becomes valid, and the previous one stops working, only once the e-mail is accepted. At most one e-mail per minute and five per 24 hours per account. A 202 means the sending service accepted the e-mail, not that it reached the inbox.',
+        'Sends a 6-digit code valid 10 minutes. The new code becomes valid, and the previous one stops working, only once the e-mail is accepted. A 202 means the sending service accepted the e-mail, not that it reached the inbox.',
       tags: ['Auth'],
       security: [{ bearerAuth: [] }],
       responses: {
@@ -477,21 +476,14 @@ export const authPaths = {
         401: { description: 'UNAUTHORIZED' },
         403: {
           description:
-            'ACCOUNT_NOT_ACTIVE, BIRTH_DATE_REQUIRED, ADULT_REQUIRED, or EMAIL_VERIFICATION_LOCKED (20 wrong codes on this account: no more codes are sent)',
+            'ACCOUNT_NOT_ACTIVE, BIRTH_DATE_REQUIRED, ADULT_REQUIRED, or EMAIL_VERIFICATION_LOCKED',
         },
         409: { description: 'EMAIL_ALREADY_VERIFIED or EMAIL_CHANGED' },
         429: {
           description:
-            'EMAIL_VERIFICATION_RATE_LIMITED: wait one minute, at most 5 e-mails per 24 hours',
+            'EMAIL_VERIFICATION_RATE_LIMITED: try again later. Use retryAfterSeconds when provided.',
         },
-        502: {
-          description:
-            'EMAIL_SEND_FAILED: the sending service refused or could not be reached',
-        },
-        503: {
-          description:
-            'EMAIL_SERVICE_UNAVAILABLE: sending is not configured on the server',
-        },
+        503: { description: 'EMAIL_SERVICE_UNAVAILABLE: try again later' },
       },
     },
   },
@@ -499,7 +491,7 @@ export const authPaths = {
     post: {
       summary: 'Confirm the e-mail address with the 6-digit code',
       description:
-        'Checks the last code sent to the signed-in account. Each check counts as one attempt before the comparison: at most 5 per code, even with simultaneous requests. A malformed code is not counted. A code sent to a previous address never confirms the current one. The app then reads the new state from GET /api/auth/me.',
+        'Checks the last code sent to the signed-in account. A code sent to a previous address never confirms the current one. The app then reads the new state from GET /api/auth/me.',
       tags: ['Auth'],
       security: [{ bearerAuth: [] }],
       requestBody: {
@@ -536,7 +528,7 @@ export const authPaths = {
         },
         400: {
           description:
-            'VALIDATION_ERROR (not 6 digits), EMAIL_REQUIRED, or EMAIL_VERIFICATION_CODE_INVALID with `attemptsRemaining` (1 to 4)',
+            'VALIDATION_ERROR (not 6 digits), EMAIL_REQUIRED, or EMAIL_VERIFICATION_CODE_INVALID',
         },
         401: { description: 'UNAUTHORIZED' },
         403: {
@@ -545,8 +537,7 @@ export const authPaths = {
         },
         409: { description: 'EMAIL_ALREADY_VERIFIED' },
         410: {
-          description:
-            'The code can no longer be used, request a new one. EMAIL_VERIFICATION_CODE_EXPIRED: older than 10 minutes, replaced by a newer code, sent to a previous address, or no code sent. EMAIL_VERIFICATION_TOO_MANY_ATTEMPTS: 5 attempts used.',
+          description: 'EMAIL_VERIFICATION_CODE_EXPIRED: request a new code.',
         },
       },
     },

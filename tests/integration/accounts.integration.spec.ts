@@ -182,8 +182,15 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
     );
 
     expect(attempts.map((response) => response.status).sort()).toEqual([
-      201, 409,
+      201, 400,
     ]);
+    const refused = attempts.find(({ status }) => status === 400);
+    expect(refused?.body).toEqual({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Check the email address and try again',
+    });
+    expect(refused?.headers['set-cookie']).toBeUndefined();
     const account = await prisma.user.findUniqueOrThrow({
       where: { email },
       include: { profile: true, consents: true, roles: true },

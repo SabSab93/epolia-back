@@ -31,7 +31,7 @@ export function getRecoveryOrigin() {
     throw new AppError(
       503,
       'EMAIL_SERVICE_UNAVAILABLE',
-      'Password recovery is not configured',
+      'Please try again later',
     );
   }
   return url.origin;
