@@ -299,6 +299,19 @@ describe('User profile routes', () => {
     });
   });
 
+  it('rejects NUL in a city before updating the profile', async () => {
+    prismaMock.userProfile.findUnique.mockResolvedValue(profileMock);
+
+    const response = await request(createTestApp())
+      .patch('/api/user-profiles/me')
+      .set('Authorization', `Bearer ${createAccessToken()}`)
+      .send({ city: 'Ly\u0000on' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(prismaMock.userProfile.update).not.toHaveBeenCalled();
+  });
+
   it('clears nullable profile fields', async () => {
     prismaMock.userProfile.findUnique.mockResolvedValue(profileMock);
     prismaMock.userProfile.update.mockResolvedValue({

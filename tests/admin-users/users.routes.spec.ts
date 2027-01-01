@@ -421,6 +421,21 @@ describe('Users routes', () => {
     });
   });
 
+  it.each([
+    '/api/users/by-email?email=us%00er@example.com',
+    '/api/users/auth-accounts/GOOGLE/abc%00def',
+  ])('rejects NUL before the admin lookup on %s', async (path) => {
+    const response = await request(createTestApp())
+      .get(path)
+      .set('Authorization', adminAuthorizationHeader())
+      .expect(400);
+
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(prismaMock.user.findUnique).toHaveBeenCalledTimes(1); // Session only.
+    expect(prismaMock.authAccount.findUnique).not.toHaveBeenCalled();
+    expect(prismaMock.adminAuditLog.create).not.toHaveBeenCalled();
+  });
+
   it('does not record a search that found nobody', async () => {
     prismaMock.user.findUnique.mockResolvedValueOnce(null);
 

@@ -123,10 +123,14 @@ database('Public directory service search', () => {
     }
   });
 
-  it.each([['de'], [' a '], ['x'.repeat(101)], [['photo', 'cours']]])(
-    'rejects invalid q %j',
-    async (q) => {
-      await list(q).expect(400);
-    },
-  );
+  it.each([
+    ['de'],
+    [' a '],
+    ['x'.repeat(101)],
+    ['cou\u0000rs'],
+    [['photo', 'cours']],
+  ])('rejects invalid q %j', async (q) => {
+    const { body } = await list(q).expect(400);
+    expect(body.code).toBe('VALIDATION_ERROR');
+  });
 });

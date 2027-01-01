@@ -25,7 +25,7 @@ import { createSession, sessionUserSelect } from '@/modules/auth/session';
 import { activateUserRole } from '@/modules/auth/user-roles';
 import { prisma } from '@/prisma/client';
 import { emailRegex } from '@/validation/input-formats';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 const authUserSelect = {
   ...sessionUserSelect,
@@ -65,8 +65,8 @@ authRouter.post('/auth/register', async (request, response) => {
       'firstName and lastName are required',
     );
   }
-  assertMaxLength(firstName.trim(), 'firstName', maxLength.name);
-  assertMaxLength(lastName.trim(), 'lastName', maxLength.name);
+  assertTextLimits(firstName.trim(), 'firstName', maxLength.name);
+  assertTextLimits(lastName.trim(), 'lastName', maxLength.name);
 
   const termsVersion = config.registrationTermsVersion;
   if (!termsVersion) {
@@ -166,7 +166,7 @@ authRouter.post('/auth/login', async (request, response) => {
   const body = request.body || {};
   const { email, password } = body;
   // Lengths first: the e-mail regex must never run on a huge input.
-  assertMaxLength(email, 'email', maxLength.email);
+  assertTextLimits(email, 'email', maxLength.email);
 
   if (
     typeof email !== 'string' ||

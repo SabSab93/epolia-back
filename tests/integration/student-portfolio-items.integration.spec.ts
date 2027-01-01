@@ -53,6 +53,33 @@ describeDatabase('Student portfolio with PostgreSQL', () => {
     await prisma.$disconnect();
   });
 
+  it('rejects NUL without storing a partial title or changing valid text', async () => {
+    const { id: specialtyId } = await prisma.specialty.findFirstOrThrow({
+      select: { id: true },
+    });
+    const owner = await createStudent(specialtyId);
+    const add = (title: string) =>
+      request(app)
+        .post(ownPath)
+        .set('Authorization', owner)
+        .send({ specialtyId, title });
+
+    const title = "Réparation d'un écran 🛠️\nÉtape A-B · 東京";
+    await add(title).expect(201);
+    const rejected = await add('a\u0000b');
+    const items = await request(app)
+      .get(ownPath)
+      .set('Authorization', owner)
+      .expect(200);
+    expect(items.body).toEqual([expect.objectContaining({ title })]);
+    expect(rejected.status).toBe(400);
+    expect(rejected.body).toEqual({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'title must not contain NUL',
+    });
+  });
+
   it('lets the owner add, hide, describe, list and delete an item that another student cannot reach', async () => {
     const specialty = await prisma.specialty.findFirstOrThrow({
       select: { id: true, label: true },

@@ -270,6 +270,17 @@ describe('Student profile routes', () => {
     expect(prismaMock.studentProfile.create).not.toHaveBeenCalled();
   });
 
+  it('rejects NUL in a student profile description', async () => {
+    const response = await request(createTestApp())
+      .post('/api/student-profiles')
+      .set('Authorization', `Bearer ${createAccessToken()}`)
+      .send({ title: 'Cours de maths', description: 'Soutien\u0000 scolaire' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(prismaMock.studentProfile.create).not.toHaveBeenCalled();
+  });
+
   it('rejects a description longer than 2000 characters', async () => {
     const response = await request(createTestApp())
       .post('/api/student-profiles')

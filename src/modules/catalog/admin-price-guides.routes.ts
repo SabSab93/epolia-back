@@ -12,6 +12,7 @@ import {
   cleanPricingType,
 } from '@/modules/students/specialties/student-specialties-input';
 import { prisma } from '@/prisma/client';
+import { assertTextLimits } from '@/validation/input-limits';
 
 export const adminPriceGuidesRouter = Router();
 
@@ -21,6 +22,7 @@ function optionalText(value: unknown, field: string, maxLength: number) {
   if (typeof value !== 'string' || value.trim().length > maxLength) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Invalid ' + field);
   }
+  assertTextLimits(value, field);
   return value.trim() || null;
 }
 

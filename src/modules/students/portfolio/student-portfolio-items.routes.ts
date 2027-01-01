@@ -11,7 +11,7 @@ import { requireStudent } from '@/modules/students/require-student';
 import { prisma } from '@/prisma/client';
 import { cleanOptionalText, uuidRegex } from '@/validation/input-formats';
 import {
-  assertMaxLength,
+  assertTextLimits,
   maxLength,
   maxPortfolioItemsPerStudent,
   maxStepsPerPortfolioItem,
@@ -64,7 +64,7 @@ function parseDescription(value: unknown) {
   if (value !== null && typeof value !== 'string') {
     throw invalid('description must be a string');
   }
-  assertMaxLength(value, 'description', maxLength.portfolioDescription);
+  assertTextLimits(value, 'description', maxLength.portfolioDescription);
   return cleanOptionalText(value);
 }
 
@@ -78,7 +78,7 @@ function parseRequiredText(value: unknown, field: string, max: number) {
   if (typeof value !== 'string' || !value.trim()) {
     throw invalid(`${field} is required`);
   }
-  assertMaxLength(value, field, max);
+  assertTextLimits(value, field, max);
   return value.trim();
 }
 

@@ -37,6 +37,20 @@ describe('Education directory routes', () => {
     expect(directory.searchCampuses).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    'campuses?q=Gren%00oble',
+    'campuses/sch%00ool/offers',
+    'offers/cou%00rse/candidates',
+  ])('rejects NUL before reading the directory for %s', async (path) => {
+    const response = await request(app)
+      .get(base + path)
+      .expect(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(directory.searchCampuses).not.toHaveBeenCalled();
+    expect(directory.getCampusOffers).not.toHaveBeenCalled();
+    expect(directory.getCatalogOffer).not.toHaveBeenCalled();
+  });
+
   it('reports a failed candidate catalog read as unavailable', async () => {
     jest
       .mocked(directory.listServiceCandidates)

@@ -285,6 +285,24 @@ describe('Student specialty routes', () => {
     });
   });
 
+  it('rejects NUL in pricing details', async () => {
+    prismaMock.specialty.findUnique.mockResolvedValue(specialtyMock);
+
+    const response = await request(createTestApp())
+      .post('/api/student-specialties')
+      .set('Authorization', `Bearer ${createAccessToken()}`)
+      .send({
+        specialtyId,
+        pricingType: PricingType.HOURLY,
+        priceCents: 2500,
+        pricingDetails: 'Cours de\u0000 60 minutes',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(prismaMock.studentSpecialty.create).not.toHaveBeenCalled();
+  });
+
   it('rejects pricing details longer than 500 characters', async () => {
     const response = await request(createTestApp())
       .post('/api/student-specialties')

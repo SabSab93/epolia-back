@@ -1003,6 +1003,18 @@ databaseTests(
       expect(response.body.code).toBe('SPECIALTY_DOMAIN_MISMATCH');
     });
 
+    it.each([
+      { title: 'Maths', school: 'École\u0000 de Lyon' },
+      { catalogOfferId: 'offre\u00001' },
+    ])('rejects NUL in an education %j', async (input) => {
+      const { body } = await request(app)
+        .post('/api/student-educations')
+        .set('Authorization', 'Bearer ' + token)
+        .send(input)
+        .expect(400);
+      expect(body.code).toBe('VALIDATION_ERROR');
+    });
+
     it('refuses an education title longer than 150 characters', async () => {
       const response = await request(app)
         .post('/api/student-educations')

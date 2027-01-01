@@ -60,6 +60,23 @@ export function assertMaxLength(
   }
 }
 
+// PostgreSQL text cannot contain NUL. Passwords are hashed before storage
+// and only use the length check above.
+export function assertTextLimits(
+  value: unknown,
+  field: string,
+  max?: number,
+): void {
+  if (max !== undefined) assertMaxLength(value, field, max);
+  if (typeof value === 'string' && value.includes('\0')) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `${field} must not contain NUL`,
+    );
+  }
+}
+
 export function assertPhone(value: string): void {
   if (!phoneRegex.test(value)) {
     throw new AppError(400, 'VALIDATION_ERROR', 'phone is invalid');

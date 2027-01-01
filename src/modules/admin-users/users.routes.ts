@@ -18,8 +18,8 @@ import { hashPassword } from '@/modules/auth/password';
 import { prisma } from '@/prisma/client';
 import { uuidRegex } from '@/validation/input-formats';
 import {
-  assertMaxLength,
   assertPhone,
+  assertTextLimits,
   maxLength,
 } from '@/validation/input-limits';
 
@@ -61,6 +61,7 @@ usersRouter.get('/users/by-email', async (request, response) => {
   if (typeof email !== 'string' || email.trim().length === 0) {
     throw new AppError(400, 'VALIDATION_ERROR', 'email is required');
   }
+  assertTextLimits(email, 'email');
 
   const user = await prisma.user.findUnique({
     where: { email: email.trim().toLowerCase() },
@@ -100,6 +101,7 @@ usersRouter.get(
       );
     }
 
+    assertTextLimits(providerAccountId, 'providerAccountId');
     const authAccount = await prisma.authAccount.findUnique({
       where: {
         provider_providerAccountId: {
@@ -164,7 +166,7 @@ usersRouter.post('/users/local', async (request, response) => {
     throw new AppError(400, 'VALIDATION_ERROR', 'phone must be a string');
   }
   if (typeof phone === 'string' && phone.trim()) {
-    assertMaxLength(phone, 'phone', maxLength.phone);
+    assertTextLimits(phone, 'phone', maxLength.phone);
     assertPhone(phone.trim());
   }
 

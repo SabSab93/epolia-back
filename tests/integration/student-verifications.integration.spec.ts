@@ -748,6 +748,11 @@ describeDatabase('Student verification decisions', () => {
       status: 'REJECTED',
       rejectionReason: 'x'.repeat(501),
     }).expect(400);
+    const invalid = await review(admin.authorization, pending.id, {
+      status: 'REJECTED',
+      rejectionReason: 'Document\u0000 illisible',
+    }).expect(400);
+    expect(invalid.body.code).toBe('VALIDATION_ERROR');
     const result = await review(admin.authorization, pending.id, {
       status: 'REJECTED',
       rejectionReason: '  Le document est illisible.  ',
