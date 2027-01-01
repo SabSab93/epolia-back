@@ -3,7 +3,8 @@ import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuth } from '@/modules/auth/auth.middleware';
 import { lockStudentProfile } from '@/modules/students/eligibility';
-import { getPublicStudentProfile } from '@/modules/students/publication';
+import { messagesRouter } from '@/modules/messaging/messages.routes';
+import { assertFirstContact } from '@/modules/messaging/first-contact';
 import { prisma } from '@/prisma/client';
 import {
   afterActivity,
@@ -51,22 +52,7 @@ conversationsRouter.post('/conversations', async (request, response) => {
     });
     if (createdWhileWaiting) return;
 
-    await getPublicStudentProfile(tx, studentId);
-    const identity = await tx.studentPublicIdentity.findUnique({
-      where: {
-        studentId,
-        student: {
-          user: { emailVerifiedAt: { not: null } },
-        },
-      },
-      select: { studentId: true },
-    });
-    if (!identity)
-      throw new AppError(
-        404,
-        'STUDENT_PROFILE_NOT_FOUND',
-        'Student profile not found',
-      );
+    await assertFirstContact(tx, studentId);
 
     // The unique pair also handles two requests that both saw no previous thread.
     await tx.conversation.createMany({ data: [pair], skipDuplicates: true });
@@ -78,6 +64,8 @@ conversationsRouter.post('/conversations', async (request, response) => {
   });
   response.json(conversationView(conversation, user.id));
 });
+
+conversationsRouter.use(messagesRouter);
 
 // An unpublished, withdrawn or missing profile must give the same guidance.
 const contactError: ErrorRequestHandler = (

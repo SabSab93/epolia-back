@@ -32,7 +32,39 @@ const detail = {
   content: { 'application/json': { schema: conversation } },
 };
 
+const dateTime = { type: 'string', format: 'date-time' };
 export const conversationSchemas = {
+  Message: {
+    type: 'object',
+    required: [
+      'id',
+      'mine',
+      'createdAt',
+      'content',
+      'deletedAt',
+      'withdrawUntil',
+    ],
+    properties: {
+      id: uuid,
+      mine: {
+        type: 'boolean',
+        description: 'Le message appartient au compte connecté.',
+      },
+      createdAt: dateTime,
+      content: {
+        type: 'string',
+        nullable: true,
+        description: 'Afficher en texte brut. Valeur nulle après retrait.',
+      },
+      deletedAt: { ...dateTime, nullable: true },
+      withdrawUntil: {
+        ...dateTime,
+        nullable: true,
+        description:
+          'Échéance exclusive du retrait, visible uniquement par l’auteur avant retrait. Masquer l’action dès cette échéance.',
+      },
+    },
+  },
   Conversation: {
     type: 'object',
     required: ['id', 'createdAt', 'updatedAt', 'status', 'counterpart'],
@@ -68,7 +100,158 @@ export const conversationSchemas = {
   },
 };
 
+const message = { $ref: '#/components/schemas/Message' };
+const threadParams = [
+  role,
+  { name: 'id', in: 'path', required: true, schema: uuid },
+];
+const itemParams = [
+  ...threadParams,
+  { name: 'messageId', in: 'path', required: true, schema: uuid },
+];
+const messageDetail = {
+  description:
+    'Message vu par le participant connecté. Si deletedAt est renseigné, afficher « Message retiré ».',
+  content: { 'application/json': { schema: message } },
+};
+const messageErrors = {
+  ...errors,
+  400: {
+    description:
+      'Vérifiez votre espace et actualisez le fil. Conservez votre brouillon si l’envoi échoue.',
+  },
+  404: {
+    description:
+      'Message ou conversation indisponible. Revenez à votre messagerie.',
+  },
+};
 export const conversationPaths = {
+  '/api/conversations/{id}/messages': {
+    post: {
+      tags,
+      security,
+      summary: 'Envoyer un message texte',
+      description:
+        'Seul le particulier peut écrire le premier message si la fiche reste visible. Si tous les messages sont retirés, cette règle s’applique à nouveau. Une suspension bloque l’envoi.',
+      parameters: [
+        ...threadParams,
+        {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: uuid,
+          description:
+            'Créer un UUID v4 pour chaque nouvel envoi. En cas de coupure, renvoyer le même texte avec la même clé. Elle devient l’identifiant du message.',
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['content'],
+              properties: {
+                content: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: 2000,
+                  description:
+                    'Texte brut non vide, espaces compris. Les blancs en début et fin sont retirés.',
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: messageDetail,
+        ...messageErrors,
+        400: {
+          description:
+            'INVALID_MESSAGE · Saisissez un texte. MESSAGE_TOO_LONG · Limitez le message à 2 000 caractères. INVALID_MESSAGE_KEY · Gardez votre brouillon et réessayez. Vérifiez aussi l’espace et le fil sélectionnés.',
+        },
+        403: {
+          description:
+            errors[403].description +
+            '\n- FIRST_MESSAGE_REQUIRED · Attendez le premier message du particulier.\n- MESSAGING_UNAVAILABLE · Envoi indisponible. Revenez à votre messagerie.',
+        },
+        404: {
+          description:
+            'Conversation indisponible. Si la fiche est inaccessible au premier contact, revenez à l’annuaire.',
+        },
+        409: {
+          description:
+            'MESSAGE_RETRY · Actualisez puis réessayez le même envoi. MESSAGE_CONFLICT · Vérifiez le fil avant de créer un nouvel envoi.',
+        },
+      },
+    },
+    get: {
+      tags,
+      security,
+      summary: 'Lire les messages les plus récents, puis remonter dans le fil',
+      parameters: [
+        ...threadParams,
+        {
+          name: 'limit',
+          in: 'query',
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+        },
+        {
+          name: 'cursor',
+          in: 'query',
+          schema: uuid,
+          description:
+            'Reprendre nextCursor dans ce fil pour charger la page précédente.',
+        },
+      ],
+      responses: {
+        200: {
+          description:
+            'Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['items', 'nextCursor'],
+                properties: {
+                  items: { type: 'array', items: message },
+                  nextCursor: { ...uuid, nullable: true },
+                },
+              },
+            },
+          },
+        },
+        ...messageErrors,
+      },
+    },
+  },
+  '/api/conversations/{id}/messages/{messageId}': {
+    get: {
+      tags,
+      security,
+      summary: 'Consulter un message du fil',
+      parameters: itemParams,
+      responses: { 200: messageDetail, ...messageErrors },
+    },
+    delete: {
+      tags,
+      security,
+      summary: 'Retirer son message pour les deux participants',
+      parameters: itemParams,
+      description:
+        'Pendant les 15 minutes suivant l’envoi, l’auteur peut masquer le texte pour les deux participants. Le texte reste en base. Un nouveau retrait du même message est sans effet.',
+      responses: {
+        204: { description: 'Message retiré.' },
+        ...messageErrors,
+        409: {
+          description:
+            'WITHDRAWAL_EXPIRED · Le délai de retrait est écoulé. MESSAGE_RETRY · Actualisez le fil et réessayez le retrait.',
+        },
+      },
+    },
+  },
   '/api/conversations': {
     post: {
       tags,

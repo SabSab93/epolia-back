@@ -12,6 +12,7 @@ export const maxLength = {
   profileTitle: 100,
   directorySearch: 100,
   profileDescription: 2000,
+  message: 2000,
   educationText: 150, // education title, school, level
   pricingDetails: 500,
   specialtySuggestionDomainId: 200,
