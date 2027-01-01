@@ -194,7 +194,7 @@ export const conversationPaths = {
         429: {
           ...rateLimited,
           description:
-            'Gardez le brouillon et réessayez avec la même clé après le délai indiqué. Un compte peut envoyer 30 messages sur les 60 dernières secondes, tous espaces confondus. Un retrait ne libère aucune place. Renvoyer le même message avec sa clé ne compte pas deux fois.',
+            'Gardez le brouillon dans le fil du compte connecté. Réessayez le même texte avec la même clé après le délai indiqué. Si aucun délai n’est disponible, proposez de réessayer plus tard. Un compte peut envoyer 30 messages sur les 60 dernières secondes, tous espaces confondus. Un retrait ne libère aucune place. Renvoyer le même message avec sa clé ne compte pas deux fois.',
         },
         400: {
           description:
@@ -310,7 +310,7 @@ export const conversationPaths = {
         429: {
           ...rateLimited,
           description:
-            'Réessayez après le délai indiqué. Un particulier peut ouvrir 10 nouveaux fils sur les 60 dernières minutes. Les conversations existantes restent accessibles.',
+            'Un particulier peut ouvrir 10 nouveaux fils sur les 60 dernières minutes. Rouvrir un fil existant ne compte pas. Réessayez après le délai indiqué. Si aucun délai n’est disponible, proposez de réessayer plus tard.',
         },
         404: {
           description:

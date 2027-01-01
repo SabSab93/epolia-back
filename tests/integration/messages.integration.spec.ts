@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
 import { config } from '@/config/env';
+import { apiRateLimit } from '@/middlewares/rate-limit.middleware';
 import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
 import {
@@ -72,6 +73,8 @@ async function pair() {
 
 database('Private conversation messages', () => {
   afterEach(async () => {
+    // All Supertest accounts share one loopback address. Isolate independent scenarios.
+    await apiRateLimit.resetKey('127.0.0.1');
     await prisma.conversation.deleteMany({
       where: { id: { in: threads.splice(0) } },
     });
@@ -397,6 +400,39 @@ database('Private conversation messages', () => {
     });
     await empty.owner.send('Question').expect(404);
     await active.recipient.send('Reply').expect(200);
+  });
+
+  it('keeps a pending report private and only stops sending after suspension', async () => {
+    const { owner, recipient, customer, student } = await pair();
+    const first = await owner.send('First question').expect(200);
+    const report = await prisma.userReport.create({
+      data: {
+        reporterUserId: student,
+        reportedUserId: customer,
+        reason: 'Private report reason',
+        status: 'PENDING',
+      },
+    });
+    try {
+      await recipient.read(first.body.id).expect(200);
+      const reply = await recipient.send('Reply').expect(200);
+      await owner.read(reply.body.id).expect(200);
+      await owner.send('Thank you').expect(200);
+      expect((await owner.list().expect(200)).text).not.toContain(
+        report.reason,
+      );
+
+      await prisma.user.update({
+        where: { id: customer },
+        data: { status: 'SUSPENDED' },
+      });
+      await owner.list().expect(403);
+      await owner.send('Blocked').expect(403);
+      await recipient.send('Blocked').expect(403);
+      await recipient.read(first.body.id).expect(200);
+    } finally {
+      await prisma.userReport.delete({ where: { id: report.id } });
+    }
   });
 
   it('blocks new sends after moderation or account loss while preserving the other inbox', async () => {
