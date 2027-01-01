@@ -51,6 +51,43 @@ const reviewerErrors = {
   403: { description: 'Active admin account on the reviewer list required' },
 };
 
+const verificationSchema = {
+  type: 'object',
+  required: [
+    'id',
+    'status',
+    'scanStatus',
+    'rejectionReason',
+    'educationId',
+    'validFrom',
+    'validUntil',
+    'reminderOn',
+    'renewalDeadline',
+    'createdAt',
+    'reviewedAt',
+  ],
+  properties: {
+    id: uuidSchema,
+    status: statusSchema,
+    scanStatus: {
+      type: 'string',
+      nullable: true,
+      enum: ['CLEAN', null],
+      description:
+        'Legacy receipt field. CLEAN for a new pending submission, null in history. Use status and rejectionReason to guide the student.',
+    },
+    rejectionReason: { ...rejectionReason, nullable: true },
+    educationId: { ...uuidSchema, nullable: true },
+    validFrom: optionalDate,
+    validUntil: optionalDate,
+    reminderOn: optionalDate,
+    renewalDeadline: optionalDate,
+    replacedOn: optionalDate,
+    createdAt: dateSchema,
+    reviewedAt: { ...dateSchema, nullable: true },
+  },
+};
+
 export const studentVerificationSchemas = {
   StudentCertificateCoverage: {
     type: 'object',
@@ -78,45 +115,20 @@ export const studentVerificationSchemas = {
       },
     },
   },
-  StudentVerification: {
-    type: 'object',
-    required: [
-      'id',
-      'status',
-      'scanStatus',
-      'rejectionReason',
-      'educationId',
-      'validFrom',
-      'validUntil',
-      'reminderOn',
-      'renewalDeadline',
-      'createdAt',
-      'reviewedAt',
-    ],
-    properties: {
-      id: uuidSchema,
-      status: statusSchema,
-      scanStatus: {
-        type: 'string',
-        nullable: true,
-        enum: ['CLEAN', 'DETECTED', null],
-        description:
-          'Antivirus result. A detected file is refused before storage. Null means that no scan was recorded.',
-      },
-      rejectionReason: { ...rejectionReason, nullable: true },
-      educationId: { ...uuidSchema, nullable: true },
-      validFrom: optionalDate,
-      validUntil: optionalDate,
-      reminderOn: optionalDate,
-      renewalDeadline: optionalDate,
-      replacedOn: optionalDate,
-      createdAt: dateSchema,
-      reviewedAt: { ...dateSchema, nullable: true },
-    },
-  },
+  StudentVerification: verificationSchema,
   AdminStudentVerification: {
     allOf: [
-      ownVerification,
+      {
+        ...verificationSchema,
+        properties: {
+          ...verificationSchema.properties,
+          scanStatus: {
+            type: 'string',
+            nullable: true,
+            enum: ['CLEAN', 'DETECTED', null],
+          },
+        },
+      },
       {
         type: 'object',
         required: ['studentId', 'reviewedByUserId', 'catalogOfferId'],
@@ -153,12 +165,53 @@ export const studentVerificationSchemas = {
   },
 };
 
+const availability = (status: 'starting' | 'ready') => ({
+  description:
+    status === 'ready'
+      ? 'The student can confirm submission.'
+      : 'Wait and check availability again.',
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['status'],
+        properties: { status: { type: 'string', enum: [status] } },
+      },
+    },
+  },
+});
+const prepareDocument = {
+  tags,
+  security,
+  responses: {
+    200: availability('ready'),
+    202: availability('starting'),
+    401: { description: 'Authentication required' },
+    403: { description: 'Student access required' },
+    429: { description: 'Try again later' },
+    503: {
+      description:
+        'STUDENT_DOCUMENT_CLOSED or STUDENT_DOCUMENT_UNAVAILABLE. Try again later.',
+    },
+  },
+};
+
 export const studentVerificationPaths = {
+  '/api/student-verifications/prepare': {
+    post: {
+      ...prepareDocument,
+      summary: 'Prepare a submission without transferring the document',
+    },
+    get: {
+      ...prepareDocument,
+      summary: 'Read submission availability without starting a transfer',
+    },
+  },
   '/api/student-verifications': {
     post: {
       summary: 'Upload a school document and submit a verification request',
       description:
-        'Send the original PDF or a static JPEG or PNG of up to 50 million pixels. Send raw bytes, up to 10,000,000 bytes per file. The server checks the structure and scans those bytes before private storage. A detection refuses the file. An unavailable scanner prevents submission.',
+        'Send the original PDF or a static JPEG or PNG of up to 50 million pixels. Send raw bytes, up to 10,000,000 bytes per file. Wait for availability and confirm submission before sending the document.',
       tags,
       security,
       parameters: [
@@ -191,8 +244,7 @@ export const studentVerificationPaths = {
       },
       responses: {
         201: {
-          description:
-            'Pending request created after a favorable antivirus scan',
+          description: 'Pending request created',
           content: { 'application/json': { schema: ownVerification } },
         },
         400: {
@@ -211,12 +263,12 @@ export const studentVerificationPaths = {
         },
         422: {
           description:
-            'STUDENT_DOCUMENT_DETECTED. Refusal recorded without storing the file.',
+            'STUDENT_DOCUMENT_REJECTED. Select a different document without reopening this one.',
         },
         429: { description: 'Upload rate limit reached' },
         503: {
           description:
-            'STUDENT_DOCUMENT_BUSY, STUDENT_DOCUMENT_SCAN_UNAVAILABLE or STUDENT_DOCUMENT_STORAGE_UNAVAILABLE. No request created.',
+            'STUDENT_DOCUMENT_CLOSED or STUDENT_DOCUMENT_UNAVAILABLE. Try again later.',
         },
       },
     },
