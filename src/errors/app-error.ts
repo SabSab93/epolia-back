@@ -3,7 +3,7 @@ export class AppError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
-    /** Extra fields added to the JSON response (e.g. attemptsRemaining). */
+    /** Extra fields added to the JSON response (e.g. retryAfterSeconds). */
     public readonly details?: Record<string, unknown>,
   ) {
     super(message);

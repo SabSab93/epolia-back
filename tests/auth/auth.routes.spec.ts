@@ -294,7 +294,7 @@ describe('Auth routes', () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
-  it('keeps the email conflict response when an account already exists', async () => {
+  it('uses the same refusal for an unavailable and an invalid email', async () => {
     prismaMock.user.create.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
         code: 'P2002',
@@ -307,8 +307,13 @@ describe('Auth routes', () => {
       .post('/api/auth/register')
       .send(testRegistration);
 
-    expect(response.status).toBe(409);
-    expect(response.body.code).toBe('EMAIL_ALREADY_USED');
+    const invalid = await request(createTestApp())
+      .post('/api/auth/register')
+      .send({ ...testRegistration, email: 'invalid' });
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual(invalid.body);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(response.headers['set-cookie']).toBeUndefined();
   });
 
   it('logs in with a valid password', async () => {
@@ -508,12 +513,29 @@ describe('Auth routes', () => {
         password: 'password123',
       });
 
-    expect(response.status).toBe(403);
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    const missing = await request(createTestApp())
+      .post('/api/auth/login')
+      .send({ email: userMock.email, password: 'password123' });
+    expect(response.status).toBe(401);
+    expect(response.status).toBe(missing.status);
+    expect(response.body).toEqual(missing.body);
     expect(response.body).toEqual({
-      status: 403,
-      code: 'ACCOUNT_NOT_ACTIVE',
-      message: 'Account is not active',
+      status: 401,
+      code: 'INVALID_CREDENTIALS',
+      message: 'Invalid email or password',
     });
+    expect(response.headers['set-cookie']).toBeUndefined();
+    for (const header of [
+      'content-type',
+      'content-length',
+      'cache-control',
+      'www-authenticate',
+      'location',
+      'etag',
+    ]) {
+      expect(response.headers[header]).toEqual(missing.headers[header]);
+    }
   });
 
   it('rejects login for anonymized accounts', async () => {
@@ -727,10 +749,8 @@ describe('Auth routes', () => {
           password: 'password123',
           birthDate: '2000-01-01',
         });
-      expect(login.status).toBe(403);
-      expect(login.body.code).toBe(
-        birthDate ? 'ADULT_REQUIRED' : 'BIRTH_DATE_REQUIRED',
-      );
+      expect(login.status).toBe(401);
+      expect(login.body.code).toBe('INVALID_CREDENTIALS');
       const me = await request(createTestApp())
         .get('/api/auth/me')
         .set('Authorization', `Bearer ${registered.body.accessToken}`);

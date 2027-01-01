@@ -46,11 +46,7 @@ export async function changePassword(
       (date) => date.getTime() > now - failureWindowMs,
     );
     if (failures.length > failureLimit) {
-      throw new AppError(
-        429,
-        'RATE_LIMITED',
-        'Too many attempts, try again later',
-      );
+      throw new AppError(429, 'RATE_LIMITED', 'Please try again later');
     }
 
     if (

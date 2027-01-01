@@ -1,6 +1,6 @@
 import { UserRole } from '@prisma/client';
 import { Router } from 'express';
-import { readEmail } from '@/modules/auth/new-credentials';
+import { emailInputError, readEmail } from '@/modules/auth/new-credentials';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser, type AuthUser } from '@/modules/auth/auth-user';
 import { requireAuthAllowUnverified } from '@/modules/auth/auth.middleware';
@@ -34,6 +34,13 @@ emailVerificationRouter.get('/auth/verify-email', (_request, response) => {
   response.status(410).type('html').send(obsoleteLinkPage);
 });
 
+function isDeliveryError(error: unknown) {
+  return (
+    error instanceof AppError &&
+    ['EMAIL_SERVICE_UNAVAILABLE', 'EMAIL_SEND_FAILED'].includes(error.code)
+  );
+}
+
 function assertUnverified(authUser: AuthUser) {
   if (authUser.emailVerified) {
     throw new AppError(
@@ -66,7 +73,7 @@ emailVerificationRouter.patch(
       throw new AppError(409, 'EMAIL_CHANGED', 'The account has changed');
     }
     if (email === user.email) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Email is unchanged');
+      throw emailInputError();
     }
 
     try {
@@ -75,10 +82,7 @@ emailVerificationRouter.patch(
     } catch (error) {
       // The correction was committed before contacting the provider. Keep
       // the new login address and let the user retry delivery.
-      if (
-        error instanceof AppError &&
-        ['EMAIL_SERVICE_UNAVAILABLE', 'EMAIL_SEND_FAILED'].includes(error.code)
-      ) {
+      if (isDeliveryError(error)) {
         response.status(200).json({ email, emailVerificationSent: false });
         return;
       }
@@ -94,7 +98,16 @@ emailVerificationRouter.post(
     const authUser = getAuthUser(response);
     const email = unverifiedEmail(authUser);
 
-    await sendVerificationEmail({ id: authUser.id, email });
+    try {
+      await sendVerificationEmail({ id: authUser.id, email });
+    } catch (error) {
+      if (!isDeliveryError(error)) throw error;
+      throw new AppError(
+        503,
+        'EMAIL_SERVICE_UNAVAILABLE',
+        'Please try again later',
+      );
+    }
 
     // Accepted by the sending service, not proof that the message arrived.
     response.status(202).json({ emailVerificationSent: true });
