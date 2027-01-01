@@ -141,7 +141,7 @@ export const conversationPaths = {
           required: true,
           schema: uuid,
           description:
-            'Créer un UUID v4 pour chaque nouvel envoi. En cas de coupure, renvoyer le même texte avec la même clé. Elle devient l’identifiant du message.',
+            'Créer un UUID v4 pour chaque nouvel envoi. En cas de coupure, renvoyer le même texte avec la même clé. Elle devient l’identifiant du message. Après retrait, la même clé renvoie le message retiré, même si le texte a changé. Garder le nouveau brouillon et créer une nouvelle clé pour tout nouvel envoi.',
         },
       ],
       requestBody: {
@@ -158,7 +158,7 @@ export const conversationPaths = {
                   minLength: 1,
                   maxLength: 2000,
                   description:
-                    'Texte brut non vide, espaces compris. Les blancs en début et fin sont retirés.',
+                    'Texte brut contenant au moins un caractère visible. Les blancs en début et fin sont retirés. La limite compte les points de code Unicode avant cette opération, espaces compris.',
                 },
               },
             },
@@ -209,7 +209,7 @@ export const conversationPaths = {
       responses: {
         200: {
           description:
-            'Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil.',
+            'Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil. Une page de messages retirés ne suffit pas pour conclure que tout le fil est retiré.',
           content: {
             'application/json': {
               schema: {

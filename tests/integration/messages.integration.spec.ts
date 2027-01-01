@@ -180,6 +180,26 @@ database('Private conversation messages', () => {
     expect((await owner.send(text).expect(200)).body.content).toBe(text);
   });
 
+  it('requires visible text to start a conversation and preserves emoji joiners', async () => {
+    const { owner, recipient } = await pair();
+    for (const text of [
+      '\u200B',
+      '\u200D',
+      '\u2060',
+      ' \u200B ',
+      '\u0007',
+      '\uFE0F',
+      '\u200E\u200F',
+    ]) {
+      const error = await owner.send(text).expect(400);
+      expect(error.body.code).toBe('INVALID_MESSAGE');
+    }
+    expect((await owner.list().expect(200)).body.items).toEqual([]);
+    await recipient.send('Wait').expect(403);
+    const emoji = '👩‍💻';
+    expect((await owner.send(emoji).expect(200)).body.content).toBe(emoji);
+  });
+
   it('masks a withdrawn message for both participants, including retries, without losing the original', async () => {
     const { owner, recipient } = await pair();
     const text = 'Only for the recipient';
@@ -203,6 +223,8 @@ database('Private conversation messages', () => {
     const retry = await owner.send(text, body.id).expect(200);
     expect(retry.body.content).toBeNull();
     expect(retry.text).not.toContain(text);
+    const changed = await owner.send('New draft', body.id).expect(200);
+    expect(changed.body).toEqual(retry.body);
     expect(
       (await prisma.message.findUniqueOrThrow({ where: { id: body.id } }))
         .content,
@@ -301,16 +323,40 @@ database('Private conversation messages', () => {
     await owner.send('Next').expect(reply.status === 200 ? 200 : 404);
   });
 
+  it('allows a reply when the only visible message is on an older page', async () => {
+    const { owner, recipient, customer, id } = await pair();
+    const start = Date.now() - 60000;
+    await prisma.message.createMany({
+      data: Array.from({ length: 21 }, (_, position) => ({
+        conversationId: id,
+        senderUserId: customer,
+        content: 'Earlier',
+        createdAt: new Date(start + position),
+        deletedAt: position === 0 ? null : new Date(),
+      })),
+    });
+    const recent = await recipient.list().expect(200);
+    expect(recent.body.items.map((item) => item.content)).toEqual(
+      Array(20).fill(null),
+    );
+    expect(recent.body.nextCursor).not.toBeNull();
+    await recipient.send('Reply to the earlier question').expect(200);
+    expect((await owner.list().expect(200)).body.items.at(-1).content).toBe(
+      'Reply to the earlier question',
+    );
+  });
+
   it('orders ties deterministically across pages even after a new send and withdrawal of the cursor', async () => {
     const { owner, customer, id } = await pair();
     const ids = Array.from({ length: 4 }, () => randomUUID()).sort();
+    const createdAt = new Date(Date.now() - 5000);
     await prisma.message.createMany({
-      data: ids.map((key) => ({
+      data: [ids[2], ids[0], ids[3], ids[1]].map((key) => ({
         id: key,
         conversationId: id,
         senderUserId: customer,
         content: 'Tied',
-        createdAt: new Date(Date.now() - 5000),
+        createdAt,
       })),
     });
     const latest = await owner.list().query({ limit: 2 }).expect(200);

@@ -22,6 +22,10 @@ export function sendingKey(value: string | undefined) {
   return value.toLowerCase();
 }
 
+// Ignore formatting-only drafts without removing joiners from words or emoji.
+const hasVisibleText =
+  /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+
 export function messageContent(body: unknown) {
   if (
     !body ||
@@ -29,7 +33,7 @@ export function messageContent(body: unknown) {
     Object.keys(body).length !== 1 ||
     !('content' in body) ||
     typeof body.content !== 'string' ||
-    !body.content.trim()
+    !hasVisibleText.test(body.content)
   ) {
     throw new AppError(
       400,
