@@ -3,12 +3,17 @@ const security = [{ bearerAuth: [] }];
 const errors = {
   400: {
     description:
-      'Revenez à la liste et sélectionnez à nouveau la fiche ou la conversation.',
+      'Si la page suivante ne charge pas, actualisez la messagerie. Sinon, sélectionnez à nouveau votre espace, la fiche ou la conversation.',
   },
   401: { description: 'Connectez-vous pour accéder à vos conversations.' },
   403: {
-    description:
-      'Confirmez votre adresse e-mail si nécessaire ou sélectionnez un espace disponible sur votre compte.',
+    description: [
+      '- ACCOUNT_NOT_ACTIVE · Ce compte est indisponible. Contactez l’équipe Epolia pour vérifier votre accès.',
+      '- EMAIL_NOT_VERIFIED · Confirmez votre adresse e-mail pour continuer.',
+      '- FORBIDDEN · Sélectionnez un espace disponible sur votre compte.',
+      '- BIRTH_DATE_REQUIRED · Renseignez votre date de naissance.',
+      '- ADULT_REQUIRED · La messagerie est réservée aux personnes majeures.',
+    ].join('\n'),
   },
 };
 const roles = ['CUSTOMER', 'STUDENT'];

@@ -214,7 +214,9 @@ database('Private conversation inboxes', () => {
       where: { userId: id },
       data: { status: 'DRAFT' },
     });
-    await open(await customer(), id).expect(404);
+    const outsider = await customer();
+    const missing = await open(outsider, randomUUID()).expect(404);
+    expect((await open(outsider, id).expect(404)).body).toEqual(missing.body);
     const reopened = await open(owner, id).expect(200);
     expect(reopened.body).toEqual({
       ...body,
