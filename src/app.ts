@@ -18,6 +18,7 @@ import { mapTilesRouter } from '@/modules/students/directory/map-tiles.routes';
 import { authRouter } from '@/modules/auth/auth.routes';
 import { adminPriceGuidesRouter } from '@/modules/catalog/admin-price-guides.routes';
 import { educationDirectoryRouter } from '@/modules/catalog/education-directory.routes';
+import { conversationsRouter } from '@/modules/messaging/conversations.routes';
 import { domainsRouter } from '@/modules/catalog/domains.routes';
 import { emailVerificationRouter } from '@/modules/auth/email/email-verification.routes';
 import { studyFieldsRouter } from '@/modules/catalog/study-fields.routes';
@@ -86,6 +87,7 @@ app.use(
 
 app.use('/api', authRouter);
 app.use('/api', adminPriceGuidesRouter);
+app.use('/api', conversationsRouter);
 app.use('/api', domainsRouter);
 app.use('/api', educationDirectoryRouter);
 app.use('/api', emailVerificationRouter);

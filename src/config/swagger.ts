@@ -1,4 +1,8 @@
 import { authPaths } from '@/modules/auth/openapi';
+import {
+  conversationPaths,
+  conversationSchemas,
+} from '@/modules/messaging/openapi';
 import { profilesPaths } from '@/modules/profiles/openapi';
 import { catalogPaths } from '@/modules/catalog/openapi';
 import { studentsPaths } from '@/modules/students/openapi';
@@ -33,6 +37,7 @@ export const swaggerDocument = {
       },
     },
     ...authPaths,
+    ...conversationPaths,
     ...profilesPaths,
     ...catalogPaths,
     ...studentsPaths,
@@ -69,6 +74,7 @@ export const swaggerDocument = {
       },
     },
     schemas: {
+      ...conversationSchemas,
       ...studentAvailabilitySchemas,
       ...studentPortfolioSchemas,
       ...studentVerificationSchemas,
