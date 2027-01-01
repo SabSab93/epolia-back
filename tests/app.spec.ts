@@ -155,15 +155,21 @@ describe('Express app', () => {
     });
   });
 
-  it('limits registrations per client', async () => {
-    const attempt = () => request(app).post('/api/auth/register').send({});
+  it.each(['register', 'registration/request', 'registration/verify'])(
+    'limits %s per client',
+    async (path) => {
+      const attempt = () =>
+        request(app)
+          .post('/api/auth/' + path)
+          .send({});
 
-    for (let index = 0; index < 10; index++) {
-      expect((await attempt()).status).toBe(400);
-    }
+      for (let index = 0; index < 10; index++) {
+        expect((await attempt()).status).toBe(400);
+      }
 
-    expect((await attempt()).status).toBe(429);
-  });
+      expect((await attempt()).status).toBe(429);
+    },
+  );
 
   it('does not rate limit the health check', async () => {
     for (let index = 0; index < 130; index++) {

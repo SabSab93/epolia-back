@@ -33,6 +33,8 @@ jest.mock('@/prisma/client', () => {
     },
     userConsent: { findFirst: jest.fn() },
     emailVerificationCode: { findFirst: jest.fn() },
+    registrationChallenge: { updateManyAndReturn: jest.fn() },
+    $transaction: (fn: (tx: PrismaMock) => unknown): unknown => fn(mockPrisma),
   };
 
   return {
@@ -55,6 +57,7 @@ const userMock = {
 
 const registrationTermsVersion = 'terms-test-v1';
 const testRegistration = {
+  registrationToken: 't'.repeat(43),
   email: userMock.email,
   password: 'password123',
   birthDate: '2000-01-01',
@@ -67,6 +70,7 @@ const testRegistration = {
 type SingleArgMock = jest.Mock<Promise<unknown>, [unknown]>;
 
 type PrismaMock = {
+  registrationChallenge: { updateManyAndReturn: SingleArgMock };
   user: {
     findUnique: SingleArgMock;
     create: SingleArgMock;
@@ -102,6 +106,9 @@ function firstCallArg<T>(mock: SingleArgMock): T {
 describe('Auth routes', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    prismaMock.registrationChallenge.updateManyAndReturn.mockResolvedValue([
+      { confirmedAt: new Date() },
+    ]);
     jest.replaceProperty(
       config,
       'registrationTermsVersion',
@@ -211,6 +218,7 @@ describe('Auth routes', () => {
         return {
           ...userMock,
           email: createArgs.data.email,
+          emailVerifiedAt: new Date(),
           passwordHash: createArgs.data.passwordHash,
           roles: createArgs.data.roles.create,
         };
@@ -240,6 +248,7 @@ describe('Auth routes', () => {
       expect(createCall.data.passwordHash).toContain(':');
       expect(createCall.data.roles.create).toEqual([{ role }]);
       expect(createCall.data).toMatchObject({
+        emailVerifiedAt: expect.any(Date),
         profile: { create: { firstName: 'Camille', lastName: 'Dupont' } },
         consents: {
           create: {
@@ -292,6 +301,19 @@ describe('Auth routes', () => {
     expect(response.status).toBe(503);
     expect(response.body.code).toBe('REGISTRATION_TERMS_UNAVAILABLE');
     expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses the old registration form without writing or starting a session', async () => {
+    const result = await request(createTestApp())
+      .post('/api/auth/register')
+      .send({ ...testRegistration, registrationToken: undefined });
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe('REGISTRATION_VERIFICATION_REQUIRED');
+    expect(result.body).not.toHaveProperty('accessToken');
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(
+      prismaMock.registrationChallenge.updateManyAndReturn,
+    ).not.toHaveBeenCalled();
   });
 
   it('uses the same refusal for an unavailable and an invalid email', async () => {

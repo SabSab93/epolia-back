@@ -40,8 +40,14 @@ export const mapTileRateLimit = limitRequests(oneMinute, 120, false, false);
 /** Login: only failed attempts count, to slow down password guessing. */
 export const loginRateLimit = limitRequests(fifteenMinutes, 10, true);
 
-/** Registration: limits mass sign-ups and the confirmation e-mails they send. */
+/** Independent budgets leave room to complete registration after a resend. */
 export const registerRateLimit = limitRequests(oneHour, 10);
+export const registrationRequestRateLimit = limitRequests(oneHour, 10);
+export const registrationVerifyRateLimit = limitRequests(
+  fifteenMinutes,
+  10,
+  true,
+);
 
 /** Student documents cost more memory and storage bandwidth than JSON routes. */
 export const studentDocumentRateLimit = limitRequests(fifteenMinutes, 10);

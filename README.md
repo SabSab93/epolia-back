@@ -4,6 +4,8 @@ Epolia Back est l’API de l’application Epolia. Elle gère notamment les comp
 
 Ce dépôt contient le serveur développé avec Node.js, Express et TypeScript. Il utilise Prisma pour accéder à la base de données PostgreSQL.
 
+Le [parcours d’inscription](REGISTRATION.md) précise les étapes de confirmation, la conservation temporaire et la compatibilité des versions web et mobile.
+
 ## Prérequis
 
 Avant de commencer, assurez-vous de disposer des éléments suivants.

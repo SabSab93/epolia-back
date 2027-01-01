@@ -11,6 +11,7 @@ import request from 'supertest';
 import { config } from '@/config/env';
 import { errorHandler } from '@/middlewares/error.middleware';
 import { usersRouter } from '@/modules/admin-users/users.routes';
+import { sendEmail } from '@/modules/auth/email/email';
 import { authRouter } from '@/modules/auth/auth.routes';
 import { userProfilesRouter } from '@/modules/profiles/user-profiles.routes';
 import { studentProfilesRouter } from '@/modules/students/student-profiles.routes';
@@ -56,6 +57,22 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
   app.use(errorHandler);
   let domainId: string;
 
+  async function confirmAddress(email: string): Promise<string> {
+    await request(app)
+      .post('/api/auth/registration/request')
+      .send({ email })
+      .expect(202);
+    const message = jest.mocked(sendEmail).mock.calls.at(-1)?.[0];
+    expect(message?.to).toBe(email);
+    const code = message?.text.match(/\d{6}/)?.[0];
+    const confirmed = await request(app)
+      .post('/api/auth/registration/verify')
+      .send({ email, code })
+      .expect(200);
+    expect(confirmed.body.next).toBe('REGISTER');
+    return confirmed.body.registrationToken;
+  }
+
   beforeAll(async () => {
     jest.replaceProperty(
       config,
@@ -91,6 +108,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
     'enforces majority and birth-date privacy on real registration: %s',
     async (role) => {
       const email = `${randomUUID()}@test.invalid`;
+      const registrationToken = await confirmAddress(email);
       for (const birthDate of [
         undefined,
         '2099-01-01',
@@ -99,7 +117,13 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
       ]) {
         const response = await request(app)
           .post('/api/auth/register')
-          .send({ ...testRegistration, email, birthDate, role });
+          .send({
+            ...testRegistration,
+            email,
+            birthDate,
+            role,
+            registrationToken,
+          });
         expect([400, 403]).toContain(response.status);
         expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
       }
@@ -108,6 +132,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
         .send({
           ...testRegistration,
           email,
+          registrationToken,
           birthDate: '2000-01-01',
           role,
         });
@@ -138,22 +163,16 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
         .get('/api/auth/me')
         .set('Authorization', `Bearer ${registered.body.accessToken}`);
       expect(me.status).toBe(200);
-      expect(me.body.verificationRetryAfterSeconds).toBeGreaterThan(0);
+      expect(me.body.emailVerified).toBe(true);
+      expect(me.body).not.toHaveProperty('verificationRetryAfterSeconds');
+      expect(registered.body.user.emailVerified).toBe(true);
+      expect(registered.body).not.toHaveProperty('emailVerificationSent');
       expect(me.body).not.toHaveProperty('birthDate');
       const login = await request(app)
         .post('/api/auth/login')
         .send({ email, password: testRegistration.password });
       expect(login.status).toBe(200);
       const authorization = `Bearer ${login.body.accessToken}`;
-      await request(app)
-        .get('/api/user-profiles/me')
-        .set('Authorization', authorization)
-        .expect(403)
-        .expect(({ body }) => expect(body.code).toBe('EMAIL_NOT_VERIFIED'));
-      await prisma.user.update({
-        where: { email },
-        data: { emailVerifiedAt: new Date() },
-      });
       const acceptance = await request(app)
         .get('/api/auth/terms-acceptance')
         .set('Authorization', authorization);
@@ -174,7 +193,12 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
   );
   it('records only one account, profile and acceptance for concurrent registration attempts', async () => {
     const email = `${randomUUID()}@test.invalid`;
-    const input = { ...testRegistration, email, birthDate: '2000-01-01' };
+    const input = {
+      ...testRegistration,
+      email,
+      birthDate: '2000-01-01',
+      registrationToken: await confirmAddress(email),
+    };
     const attempts = await Promise.all(
       [input, input].map((body) =>
         request(app).post('/api/auth/register').send(body),
@@ -187,8 +211,8 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
     const refused = attempts.find(({ status }) => status === 400);
     expect(refused?.body).toEqual({
       status: 400,
-      code: 'VALIDATION_ERROR',
-      message: 'Check the email address and try again',
+      code: 'REGISTRATION_VERIFICATION_REQUIRED',
+      message: 'Confirm your email address to continue',
     });
     expect(refused?.headers['set-cookie']).toBeUndefined();
     const account = await prisma.user.findUniqueOrThrow({
@@ -202,6 +226,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
 
   it('rolls back registration when PostgreSQL rejects the terms acceptance', async () => {
     const email = `${randomUUID()}@test.invalid`;
+    const registrationToken = await confirmAddress(email);
     const termsVersion = 'terms-rollback-test';
     const registrationCounts = () =>
       Promise.all([
@@ -225,6 +250,7 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
           ...testRegistration,
           email,
           birthDate: '2000-01-01',
+          registrationToken,
           termsVersion,
         });
 
@@ -241,22 +267,30 @@ databaseTests('Accounts and roles with PostgreSQL', () => {
           ALTER TABLE user_consents DROP CONSTRAINT reject_rollback_test_consent
         `;
     }
+    // The failed transaction also restores the one-use proof.
+    await request(app)
+      .post('/api/auth/register')
+      .send({
+        ...testRegistration,
+        email,
+        registrationToken,
+        birthDate: '2000-01-01',
+      })
+      .expect(201);
   });
 
   async function registerForRoleActivation(role: UserRole) {
+    const email = randomUUID() + '@test.invalid';
     const registered = await request(app)
       .post('/api/auth/register')
       .send({
         ...testRegistration,
-        email: `${randomUUID()}@test.invalid`,
+        email,
+        registrationToken: await confirmAddress(email),
         birthDate: '2000-01-01',
         role,
-      });
-    expect(registered.status).toBe(201);
-    await prisma.user.update({
-      where: { id: registered.body.user.id },
-      data: { emailVerifiedAt: new Date() },
-    });
+      })
+      .expect(201);
     return registered;
   }
 

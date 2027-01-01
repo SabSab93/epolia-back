@@ -106,9 +106,10 @@ export async function prepareDatabase() {
   }
   // Verify the relations that failed in DEV even if the history looks current.
   await prisma.$queryRaw`
-    SELECT i.student_id, e.state, s.is_private, u.session_version, u.password_change_failures, p.user_id
+    SELECT i.student_id, e.state, s.is_private, u.session_version, u.password_change_failures, p.user_id, r.email_hash
     FROM public.student_public_identities i, public.student_educations e,
-         public.student_service_choices s, public.users u, public.password_recoveries p
+         public.student_service_choices s, public.users u, public.password_recoveries p,
+         public.registration_challenges r
     WHERE false
   `;
 }

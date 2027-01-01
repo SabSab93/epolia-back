@@ -1,5 +1,6 @@
 import app from '@/app';
 import { config } from '@/config/env';
+import { startRegistrationMaintenance } from '@/modules/auth/registration';
 import { checkStudentUploads } from '@/modules/students/verifications/student-verification-readiness';
 import { startStudentVerificationMaintenance } from '@/modules/students/verifications/student-verification-maintenance';
 import {
@@ -19,6 +20,7 @@ async function start() {
   }
   app.listen(config.port, () => {
     startStudentVerificationMaintenance();
+    startRegistrationMaintenance();
     if (config.nodeEnv === 'production') void checkStudentUploads();
     console.log(`Server running on http://localhost:${config.port}`);
     if (config.nodeEnv !== 'production') {
