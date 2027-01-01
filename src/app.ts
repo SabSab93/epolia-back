@@ -13,6 +13,8 @@ import {
   mapTileRateLimit,
   loginRateLimit,
   registerRateLimit,
+  registrationRequestRateLimit,
+  registrationVerifyRateLimit,
 } from '@/middlewares/rate-limit.middleware';
 import { mapTilesRouter } from '@/modules/students/directory/map-tiles.routes';
 import { authRouter } from '@/modules/auth/auth.routes';
@@ -76,6 +78,8 @@ app.use(
 app.use('/api', apiRateLimit);
 app.use('/api/auth/login', loginRateLimit);
 app.use('/api/auth/register', registerRateLimit);
+app.use('/api/auth/registration/request', registrationRequestRateLimit);
+app.use('/api/auth/registration/verify', registrationVerifyRateLimit);
 
 app.use(compression());
 

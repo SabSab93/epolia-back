@@ -44,6 +44,11 @@ GRANT SELECT (is_private) ON public.student_service_choices TO api_runtime;
 GRANT SELECT (user_id) ON public.password_recoveries TO api_runtime;
 SQL
 psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" <<'SQL'
+BEGIN;
+INSERT INTO public.registration_challenges (email_hash, purge_at) VALUES ('fixture', now());
+UPDATE public.registration_challenges SET attempts = 1 WHERE email_hash = 'fixture';
+DELETE FROM public.registration_challenges WHERE email_hash = 'fixture';
+ROLLBACK;
 INSERT INTO public.users (id, email, birth_date, updated_at)
 VALUES (gen_random_uuid(), 'migration@test.invalid', '1999-01-01', now());
 SQL
@@ -64,6 +69,7 @@ BEGIN
      OR has_schema_privilege('admin_runtime', 'admin', 'CREATE')
      OR has_schema_privilege('admin_runtime', 'public', 'CREATE')
      OR has_table_privilege('admin_migrator', 'public.users', 'SELECT,INSERT,UPDATE,DELETE')
+     OR has_table_privilege('admin_runtime', 'public.registration_challenges', 'SELECT,INSERT,UPDATE,DELETE')
      OR has_table_privilege('admin_runtime', 'public.users', 'SELECT,INSERT,UPDATE,DELETE')
   THEN
     RAISE EXCEPTION 'Database isolation check failed';

@@ -9,12 +9,10 @@ import {
   requireAuth,
   requireAuthAllowUnverified,
 } from '@/modules/auth/auth.middleware';
-import {
-  sendVerificationEmail,
-  verificationCooldown,
-} from '@/modules/auth/email/email-verification';
+import { verificationCooldown } from '@/modules/auth/email/email-verification';
 import {
   emailInputError,
+  readEmail,
   readNewCredentials,
 } from '@/modules/auth/new-credentials';
 import { passwordRecoveryRouter } from '@/modules/auth/password-recovery.routes';
@@ -24,6 +22,12 @@ import {
   hashPassword,
   verifyPassword,
 } from '@/modules/auth/password';
+import {
+  requestRegistration,
+  verifyRegistration,
+  readRegistrationToken,
+  consumeRegistration,
+} from '@/modules/auth/registration';
 import { createSession, sessionUserSelect } from '@/modules/auth/session';
 import { activateUserRole } from '@/modules/auth/user-roles';
 import { prisma } from '@/prisma/client';
@@ -42,7 +46,24 @@ export const authRouter = Router();
 
 authRouter.use('/auth/password-reset', passwordRecoveryRouter);
 
+authRouter.post('/auth/registration/request', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
+  await requestRegistration(readEmail(request.body?.email));
+  response.status(202).end();
+});
+
+authRouter.post('/auth/registration/verify', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
+  response.json(
+    await verifyRegistration(
+      readEmail(request.body?.email),
+      request.body?.code,
+    ),
+  );
+});
+
 authRouter.post('/auth/register', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
   const body = request.body || {};
   const { role, firstName, lastName } = body;
   const credentials = readNewCredentials(body.email, body.password);
@@ -94,38 +115,45 @@ authRouter.post('/auth/register', async (request, response) => {
     );
   }
 
+  const registrationToken = readRegistrationToken(body.registrationToken);
   const passwordHash = await hashPassword(credentials.password);
   const userRole =
     role === UserRole.STUDENT ? UserRole.STUDENT : UserRole.CUSTOMER;
 
   try {
-    const user = await prisma.user.create({
-      data: {
-        email: credentials.email,
-        passwordHash,
-        birthDate,
-        status: AccountStatus.ACTIVE,
-        roles: {
-          create: [{ role: userRole }],
-        },
-        profile: {
-          create: { firstName: firstName.trim(), lastName: lastName.trim() },
-        },
-        consents: {
-          create: {
-            consentType: termsOfUseConsentType,
-            consentVersion: termsVersion,
-            granted: true,
+    const session = await prisma.$transaction(async (tx) => {
+      const emailVerifiedAt = await consumeRegistration(
+        tx,
+        credentials.email,
+        registrationToken,
+      );
+      const user = await tx.user.create({
+        data: {
+          emailVerifiedAt,
+          email: credentials.email,
+          passwordHash,
+          birthDate,
+          status: AccountStatus.ACTIVE,
+          roles: {
+            create: [{ role: userRole }],
+          },
+          profile: {
+            create: { firstName: firstName.trim(), lastName: lastName.trim() },
+          },
+          consents: {
+            create: {
+              consentType: termsOfUseConsentType,
+              consentVersion: termsVersion,
+              granted: true,
+            },
           },
         },
-      },
-      select: authUserSelect,
-    });
+        select: authUserSelect,
+      });
 
-    response.status(201).json({
-      ...createSession(user),
-      emailVerificationSent: await trySendVerificationEmail(user),
+      return createSession(user);
     });
+    response.status(201).json(session);
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -137,33 +165,6 @@ authRouter.post('/auth/register', async (request, response) => {
     throw error;
   }
 });
-
-// The account exists even when the e-mail cannot be sent: the app then offers
-// to send a new code instead of losing the registration.
-async function trySendVerificationEmail(user: {
-  id: string;
-  email: string | null;
-}) {
-  if (!user.email) {
-    return false;
-  }
-  try {
-    await sendVerificationEmail({ id: user.id, email: user.email });
-    return true;
-  } catch (error) {
-    // No e-mail address or code in the log, only the kind of failure.
-    const reason =
-      error instanceof AppError
-        ? error.code
-        : error instanceof Prisma.PrismaClientKnownRequestError
-          ? `PRISMA_${error.code}`
-          : error instanceof Error
-            ? error.name
-            : 'unknown';
-    console.error(`Verification e-mail not sent at registration: ${reason}`);
-    return false;
-  }
-}
 
 authRouter.post('/auth/login', async (request, response) => {
   const body = request.body || {};

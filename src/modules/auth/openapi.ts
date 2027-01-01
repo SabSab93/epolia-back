@@ -7,6 +7,8 @@ const resetToken = {
   maxLength: 43,
 };
 
+const registrationEmail = { type: 'string', format: 'email', maxLength: 254 };
+const registrationToken = { type: 'string', minLength: 43, maxLength: 43 };
 export const authPaths = {
   '/api/auth/password-reset/inspect': {
     post: {
@@ -102,11 +104,97 @@ export const authPaths = {
       },
     },
   },
+  '/api/auth/registration/request': {
+    post: {
+      summary: 'Request a code to continue registration',
+      tags: ['Auth'],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['email'],
+              properties: { email: registrationEmail },
+            },
+          },
+        },
+      },
+      responses: {
+        202: {
+          description:
+            'Enter the latest code. No account or session is created.',
+        },
+        400: { description: 'VALIDATION_ERROR: check the email address.' },
+        429: { description: 'Please try again later.' },
+        503: {
+          description: 'EMAIL_SERVICE_UNAVAILABLE: please try again later.',
+        },
+      },
+    },
+  },
+  '/api/auth/registration/verify': {
+    post: {
+      summary: 'Confirm the address before entering account details',
+      tags: ['Auth'],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['email', 'code'],
+              properties: {
+                email: registrationEmail,
+                code: {
+                  type: 'string',
+                  pattern: '^[0-9]{6}$',
+                  writeOnly: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: {
+          description:
+            'Continue with a single-use proof valid for 30 minutes or use sign-in or recovery. Neither response opens a session.',
+          content: {
+            'application/json': {
+              schema: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    required: ['next', 'registrationToken'],
+                    properties: {
+                      next: { type: 'string', enum: ['REGISTER'] },
+                      registrationToken,
+                    },
+                  },
+                  {
+                    type: 'object',
+                    required: ['next'],
+                    properties: { next: { type: 'string', enum: ['LOGIN'] } },
+                  },
+                ],
+              },
+            },
+          },
+        },
+        400: { description: 'Check the email address or confirmation code.' },
+        410: {
+          description: 'EMAIL_VERIFICATION_CODE_EXPIRED: request a new code.',
+        },
+        429: { description: 'Please try again later.' },
+      },
+    },
+  },
   '/api/auth/register': {
     post: {
-      summary: 'Register a local user',
+      summary: 'Register a local user after confirming their address',
       description:
-        'Both customer and student accounts must verify their e-mail address before accessing private profile or onboarding routes. Until then these routes return 403 EMAIL_NOT_VERIFIED. Verification is shared across roles.',
+        'Use the email and registrationToken from the confirmation step. Historical accounts keep their existing signed-in verification flow.',
       tags: ['Auth'],
       requestBody: {
         required: true,
@@ -116,6 +204,7 @@ export const authPaths = {
               type: 'object',
               required: [
                 'email',
+                'registrationToken',
                 'password',
                 'birthDate',
                 'firstName',
@@ -124,11 +213,8 @@ export const authPaths = {
                 'termsVersion',
               ],
               properties: {
-                email: {
-                  type: 'string',
-                  maxLength: 254,
-                  example: 'user@example.com',
-                },
+                email: registrationEmail,
+                registrationToken: { ...registrationToken, writeOnly: true },
                 password: {
                   type: 'string',
                   minLength: minPasswordLength,
@@ -163,15 +249,17 @@ export const authPaths = {
         201: {
           description:
             'User, role, profile and acceptance recorded atomically. ' +
-            'The response contains `user.emailVerified` (false) and `emailVerificationSent`: true when the confirmation e-mail was accepted by the sending service (not proof of delivery), false when it could not be sent. The account exists in both cases; the app can then call POST /api/auth/email-verification.',
+            'The session contains `user.emailVerified` set to true.',
         },
         403: { description: 'ADULT_REQUIRED: user must be at least 18' },
         400: {
           description:
+            'REGISTRATION_VERIFICATION_REQUIRED: confirm the address again. ' +
             'VALIDATION_ERROR: invalid registration data. ' +
             'TERMS_ACCEPTANCE_REQUIRED: terms must be accepted. ' +
             'TERMS_VERSION_INVALID: submitted terms version does not match the current version.',
         },
+        429: { description: 'Please try again later.' },
         503: {
           description: 'REGISTRATION_TERMS_UNAVAILABLE: try again later',
         },
