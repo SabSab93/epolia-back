@@ -66,6 +66,46 @@ database('Private conversation inboxes', () => {
   });
   afterAll(() => prisma.$disconnect());
 
+  it('only counts new conversations and grants the last place once per customer', async () => {
+    const owner = await customer();
+    const students: string[] = [];
+    for (let index = 0; index < 11; index++) {
+      students.push((await directoryStudent('Lena')).id);
+    }
+    await prisma.conversation.createMany({
+      data: students.slice(0, 9).map((studentId) => ({
+        customerUserId: owner,
+        studentId,
+      })),
+    });
+
+    await open(owner, randomUUID()).expect(404);
+    const results = await Promise.all(
+      students.slice(9).map((id) => open(owner, id)),
+    );
+    expect(results.map((result) => result.status).sort()).toEqual([200, 429]);
+    const refused = results.findIndex((result) => result.status === 429);
+    const limited = results[refused];
+    expect(limited.body.code).toBe('RATE_LIMITED');
+    expect(limited.body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(limited.body.retryAfterSeconds).toBeLessThanOrEqual(3600);
+    expect(limited.headers['retry-after']).toBe(
+      String(limited.body.retryAfterSeconds),
+    );
+    expect(
+      await prisma.conversation.count({ where: { customerUserId: owner } }),
+    ).toBe(10);
+
+    await open(owner, students[0]).expect(200);
+    const target = students[9 + refused];
+    await open(await customer(), target).expect(200);
+    await prisma.conversation.updateMany({
+      where: { customerUserId: owner, studentId: students[0] },
+      data: { createdAt: new Date(Date.now() - 3_601_000) },
+    });
+    await open(owner, target).expect(200);
+  });
+
   it('creates one thread on concurrent requests and never bumps it on reopen', async () => {
     const owner = await customer();
     const { id } = await directoryStudent('Lena');

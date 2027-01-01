@@ -16,6 +16,29 @@ const errors = {
     ].join('\n'),
   },
 };
+const retryDelay = { type: 'integer', minimum: 1 };
+const rateLimited = {
+  headers: {
+    'Retry-After': {
+      description: 'Délai avant un nouvel essai, en secondes.',
+      schema: retryDelay,
+    },
+  },
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['status', 'code', 'message'],
+        properties: {
+          status: { type: 'integer', enum: [429] },
+          code: { type: 'string', enum: ['RATE_LIMITED'] },
+          message: { type: 'string' },
+          retryAfterSeconds: retryDelay,
+        },
+      },
+    },
+  },
+};
 const roles = ['CUSTOMER', 'STUDENT'];
 const role = {
   name: 'role',
@@ -168,6 +191,11 @@ export const conversationPaths = {
       responses: {
         200: messageDetail,
         ...messageErrors,
+        429: {
+          ...rateLimited,
+          description:
+            'Gardez le brouillon dans le fil du compte connecté. Réessayez le même texte avec la même clé après le délai indiqué. Si aucun délai n’est disponible, proposez de réessayer plus tard. Un compte peut envoyer 30 messages sur les 60 dernières secondes, tous espaces confondus. Un retrait ne libère aucune place. Renvoyer le même message avec sa clé ne compte pas deux fois.',
+        },
         400: {
           description:
             'INVALID_MESSAGE · Saisissez un texte. MESSAGE_TOO_LONG · Limitez le message à 2 000 caractères. INVALID_MESSAGE_KEY · Gardez votre brouillon et réessayez. Vérifiez aussi l’espace et le fil sélectionnés.',
@@ -275,6 +303,15 @@ export const conversationPaths = {
       responses: {
         200: detail,
         ...errors,
+        409: {
+          description:
+            'CONVERSATION_RETRY · Réessayez d’ouvrir la conversation.',
+        },
+        429: {
+          ...rateLimited,
+          description:
+            'Un particulier peut ouvrir 10 nouveaux fils sur les 60 dernières minutes. Rouvrir un fil existant ne compte pas. Réessayez après le délai indiqué. Si aucun délai n’est disponible, proposez de réessayer plus tard.',
+        },
         404: {
           description:
             'Cette fiche est indisponible. Revenez à l’annuaire pour choisir un autre étudiant.',

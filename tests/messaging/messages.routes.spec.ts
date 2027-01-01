@@ -13,6 +13,20 @@ describe('Private messages', () => {
     await request(app).delete(item).expect(401);
   });
 
+  it('documents the delay before starting a conversation or sending again', () => {
+    const paths = swaggerDocument.paths;
+    for (const operation of [
+      paths['/api/conversations'].post,
+      paths['/api/conversations/{id}/messages'].post,
+    ]) {
+      const limited = operation.responses[429];
+      expect(limited.headers['Retry-After'].schema.minimum).toBe(1);
+      expect(
+        limited.content['application/json'].schema.properties.retryAfterSeconds,
+      ).toEqual(limited.headers['Retry-After'].schema);
+    }
+  });
+
   it('documents the inbox and authentication on all routes, and the retry key on send', () => {
     const paths = swaggerDocument.paths;
     const collection = paths['/api/conversations/{id}/messages'];

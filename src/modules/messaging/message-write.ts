@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import type { AuthUser } from '@/modules/auth/auth-user';
+import { checkMessagingLimit } from '@/modules/messaging/messaging-limits';
 import { assertFirstContact } from '@/modules/messaging/first-contact';
 import {
   messageSelect,
@@ -17,8 +18,9 @@ function sendConflict() {
   );
 }
 
-// Sending and withdrawing the last visible message both affect the first-contact rule.
-export async function writeMessage<T>(
+// Retry the whole decision so concurrent requests cannot take the same last slot.
+export async function writeConversation<T>(
+  action: 'open' | 'send' | 'withdraw',
   operation: (tx: Prisma.TransactionClient) => Promise<T>,
 ) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -29,12 +31,20 @@ export async function writeMessage<T>(
     } catch (error) {
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        !['P2034', 'P2002'].includes(error.code)
+        (error.code !== 'P2034' &&
+          !(action === 'send' && error.code === 'P2002'))
       )
         throw error;
       // Concurrent retries can race on the same UUID. A persistent collision needs a new key.
       if (error.code === 'P2002' && attempt === 2) throw sendConflict();
     }
+  }
+  if (action === 'open') {
+    throw new AppError(
+      409,
+      'CONVERSATION_RETRY',
+      'Try opening the conversation again.',
+    );
   }
   throw new AppError(
     409,
@@ -114,6 +124,7 @@ export async function sendMessage(
       );
     await assertFirstContact(tx, pair.studentId);
   }
+  await checkMessagingLimit(tx, user.id, 'message');
   const createdAt = new Date();
   const message = await tx.message.create({
     data: {

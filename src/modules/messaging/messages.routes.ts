@@ -15,7 +15,7 @@ import { messageSelect, messageView } from '@/modules/messaging/message-view';
 import {
   sendMessage,
   withdrawMessage,
-  writeMessage,
+  writeConversation,
 } from '@/modules/messaging/message-write';
 import { prisma } from '@/prisma/client';
 
@@ -36,7 +36,7 @@ messagesRouter.post(path, async (request, response) => {
   const { user, thread } = participant(request, response);
   const id = sendingKey(request.get('Idempotency-Key'));
   const content = messageContent(request.body);
-  const result = await writeMessage((tx) =>
+  const result = await writeConversation('send', (tx) =>
     sendMessage(tx, user, thread, id, content),
   );
   response.json(result);
@@ -115,6 +115,8 @@ messagesRouter.get(item, async (request, response) => {
 messagesRouter.delete(item, async (request, response) => {
   const { user, thread } = participant(request, response);
   const id = messageId(request.params.messageId);
-  await writeMessage((tx) => withdrawMessage(tx, thread, user.id, id));
+  await writeConversation('withdraw', (tx) =>
+    withdrawMessage(tx, thread, user.id, id),
+  );
   response.status(204).end();
 });
