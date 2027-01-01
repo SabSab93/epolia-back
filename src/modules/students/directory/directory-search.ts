@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 function searchKey(value: string) {
   return value
@@ -19,7 +19,7 @@ export function readDirectorySearch(value: unknown) {
       'VALIDATION_ERROR',
       'Expected a single search term',
     );
-  assertMaxLength(value, 'q', maxLength.directorySearch);
+  assertTextLimits(value, 'q', maxLength.directorySearch);
   const query = searchKey(value);
   if (value.trim() && query.length < 3)
     throw new AppError(

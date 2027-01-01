@@ -262,6 +262,9 @@ describe('Auth routes', () => {
   it.each([
     [{ firstName: undefined }, 'VALIDATION_ERROR'],
     [{ lastName: '  ' }, 'VALIDATION_ERROR'],
+    [{ firstName: 'Cam\u0000ille' }, 'VALIDATION_ERROR'],
+    [{ lastName: 'Du\u0000pont' }, 'VALIDATION_ERROR'],
+    [{ email: 'us\u0000er@example.com' }, 'VALIDATION_ERROR'],
     [{ termsAccepted: false }, 'TERMS_ACCEPTANCE_REQUIRED'],
     [{ termsAccepted: 'true' }, 'TERMS_ACCEPTANCE_REQUIRED'],
     [{ termsVersion: undefined }, 'TERMS_VERSION_INVALID'],
@@ -379,6 +382,19 @@ describe('Auth routes', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('email must be at most 254 characters');
+  });
+
+  it('rejects NUL in a login email before looking up the user', async () => {
+    const response = await request(createTestApp())
+      .post('/api/auth/login')
+      .send({
+        email: 'us\u0000er@example.com',
+        password: testRegistration.password,
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
   it('rejects a login password longer than 128 characters', async () => {

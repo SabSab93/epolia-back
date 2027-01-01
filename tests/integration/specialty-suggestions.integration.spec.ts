@@ -143,6 +143,10 @@ describeDatabase('Private specialty suggestions', () => {
     await submit(student.token, { domainId: randomUUID() }).expect(400);
     await submit(student.token, { description: ' ' }).expect(400);
     await submit(student.token, { name: 'x'.repeat(101) }).expect(400);
+    const invalid = await submit(student.token, {
+      description: 'Aide\u0000 à domicile',
+    }).expect(400);
+    expect(invalid.body.code).toBe('VALIDATION_ERROR');
     await submit(student.token, {
       domainId: 'catalogue:' + randomUUID(),
     }).expect(404);
@@ -199,6 +203,11 @@ describeDatabase('Private specialty suggestions', () => {
     await review(admin.token, id, { status: 'REJECTED', reason: ' ' }).expect(
       400,
     );
+    const invalid = await review(admin.token, id, {
+      status: 'REJECTED',
+      reason: 'Hors\u0000 périmètre',
+    }).expect(400);
+    expect(invalid.body.code).toBe('VALIDATION_ERROR');
 
     const pending = await request(app)
       .get('/api/admin/student-specialty-suggestions')

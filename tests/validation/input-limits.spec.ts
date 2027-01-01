@@ -1,7 +1,26 @@
 import { AppError } from '@/errors/app-error';
-import { assertMaxLength, assertPhone } from '@/validation/input-limits';
+import {
+  assertMaxLength,
+  assertPhone,
+  assertTextLimits,
+} from '@/validation/input-limits';
 
 describe('input limits', () => {
+  it.each(['\0abc', 'a\0b', 'abc\0', '\0', 'a\0b\0c'])(
+    'rejects NUL in %j',
+    (text) => {
+      expect(() => assertTextLimits(text, 'title')).toThrow(
+        'title must not contain NUL',
+      );
+    },
+  );
+
+  it('allows ordinary text, including a literal backslash escape', () => {
+    expect(() =>
+      assertTextLimits('Été 🌞\n\\u0000', 'title', 100),
+    ).not.toThrow();
+  });
+
   it('accepts a text at the maximum length', () => {
     expect(() => assertMaxLength('a'.repeat(10), 'title', 10)).not.toThrow();
   });

@@ -147,6 +147,10 @@ describeDatabase('Student service pricing', () => {
       await get(pricesPath, other.token).expect(200, []);
 
       await put(guidePath, student.token).send({ baseCents: 8000 }).expect(403);
+      const invalid = await put(guidePath, admin.token)
+        .send({ baseCents: 8000, area: 'Gren\u0000oble' })
+        .expect(400);
+      expect(invalid.body.code).toBe('VALIDATION_ERROR');
       await put(guidePath, admin.token)
         .send({ baseCents: 8000, area: 'Grenoble' })
         .expect(200);

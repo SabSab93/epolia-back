@@ -1,11 +1,13 @@
 import type { Prisma } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import { getCatalogOffer } from '@/modules/catalog/education-directory';
+import { assertTextLimits } from '@/validation/input-limits';
 
 export function readDirectoryId(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 255) {
     throw new AppError(400, 'VALIDATION_ERROR', `${field} is invalid`);
   }
+  assertTextLimits(value, field);
   return value.trim();
 }
 

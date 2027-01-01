@@ -29,7 +29,7 @@ import {
 } from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 import { uuidRegex, cleanOptionalText } from '@/validation/input-formats';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 export const studentProfilesRouter = Router();
 
@@ -159,8 +159,8 @@ studentProfilesRouter.post(
     if (body.title !== undefined && !title) {
       throw new AppError(400, 'VALIDATION_ERROR', 'title must be a string');
     }
-    assertMaxLength(body.title, 'title', maxLength.profileTitle);
-    assertMaxLength(
+    assertTextLimits(body.title, 'title', maxLength.profileTitle);
+    assertTextLimits(
       body.description,
       'description',
       maxLength.profileDescription,
@@ -383,8 +383,8 @@ studentProfilesRouter.patch(
     if (body.title !== undefined && !title) {
       throw new AppError(400, 'VALIDATION_ERROR', 'title must be a string');
     }
-    assertMaxLength(body.title, 'title', maxLength.profileTitle);
-    assertMaxLength(
+    assertTextLimits(body.title, 'title', maxLength.profileTitle);
+    assertTextLimits(
       body.description,
       'description',
       maxLength.profileDescription,

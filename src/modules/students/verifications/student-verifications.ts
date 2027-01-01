@@ -1,6 +1,6 @@
 import { type Prisma, VerificationStatus } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 export const studentVerificationOrder = [
   { createdAt: 'desc' },
@@ -33,7 +33,7 @@ export function readStudentVerificationReview(body: unknown) {
       'A rejection reason is required',
     );
   }
-  assertMaxLength(
+  assertTextLimits(
     rejectionReason,
     'rejectionReason',
     maxLength.studentVerificationRejectionReason,

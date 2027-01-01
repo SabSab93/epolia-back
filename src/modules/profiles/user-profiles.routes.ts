@@ -11,7 +11,7 @@ import {
 } from '@/modules/students/student-draft';
 import { prisma } from '@/prisma/client';
 import { cleanOptionalText } from '@/validation/input-formats';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 export const userProfilesRouter = Router();
 
@@ -55,10 +55,10 @@ userProfilesRouter.post(
     if (typeof body.firstName !== 'string' || body.firstName.trim() === '') {
       throw new AppError(400, 'VALIDATION_ERROR', 'firstName is required');
     }
-    assertMaxLength(body.firstName, 'firstName', maxLength.name);
-    assertMaxLength(body.lastName, 'lastName', maxLength.name);
-    assertMaxLength(body.city, 'city', maxLength.city);
-    assertMaxLength(body.photoUrl, 'photoUrl', maxLength.photoUrl);
+    assertTextLimits(body.firstName, 'firstName', maxLength.name);
+    assertTextLimits(body.lastName, 'lastName', maxLength.name);
+    assertTextLimits(body.city, 'city', maxLength.city);
+    assertTextLimits(body.photoUrl, 'photoUrl', maxLength.photoUrl);
 
     const profileData = {
       firstName: body.firstName.trim(),
@@ -160,10 +160,10 @@ userProfilesRouter.patch(
     if (body.firstName !== undefined && !firstName) {
       throw new AppError(400, 'VALIDATION_ERROR', 'firstName is required');
     }
-    assertMaxLength(body.firstName, 'firstName', maxLength.name);
-    assertMaxLength(body.lastName, 'lastName', maxLength.name);
-    assertMaxLength(body.city, 'city', maxLength.city);
-    assertMaxLength(body.photoUrl, 'photoUrl', maxLength.photoUrl);
+    assertTextLimits(body.firstName, 'firstName', maxLength.name);
+    assertTextLimits(body.lastName, 'lastName', maxLength.name);
+    assertTextLimits(body.city, 'city', maxLength.city);
+    assertTextLimits(body.photoUrl, 'photoUrl', maxLength.photoUrl);
 
     const update = (db: Prisma.TransactionClient) =>
       db.userProfile.update({

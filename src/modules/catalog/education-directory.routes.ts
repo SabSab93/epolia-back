@@ -11,6 +11,7 @@ import {
   readDirectoryId,
   requireCatalogOffer,
 } from '@/modules/catalog/education-directory-access';
+import { assertTextLimits } from '@/validation/input-limits';
 
 export const educationDirectoryRouter = Router();
 
@@ -32,6 +33,7 @@ educationDirectoryRouter.get(
         'q must contain between 2 and 100 characters',
       );
     }
+    assertTextLimits(q, 'q');
     response.json(await readDirectory(() => searchCampuses(q.trim())));
   },
 );

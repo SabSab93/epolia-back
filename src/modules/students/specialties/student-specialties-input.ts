@@ -1,7 +1,7 @@
 import { PricingType } from '@prisma/client';
 import { AppError } from '@/errors/app-error';
 import { uuidRegex } from '@/validation/input-formats';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 export function cleanSpecialtyId(value: unknown, isRequired: true): string;
 export function cleanSpecialtyId(
@@ -92,7 +92,7 @@ export function cleanPricingDetails(value: unknown) {
       'pricingDetails must be a string',
     );
   }
-  assertMaxLength(value, 'pricingDetails', maxLength.pricingDetails);
+  assertTextLimits(value, 'pricingDetails', maxLength.pricingDetails);
 
   return value.trim() || null;
 }

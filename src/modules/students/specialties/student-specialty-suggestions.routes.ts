@@ -6,15 +6,15 @@ import { catalogServiceDomainPrefix } from '@/modules/catalog/education-director
 import { getStudentProfile } from '@/modules/students/eligibility';
 import { requireStudent } from '@/modules/students/require-student';
 import { prisma } from '@/prisma/client';
-import { assertMaxLength, maxLength } from '@/validation/input-limits';
+import { assertTextLimits, maxLength } from '@/validation/input-limits';
 
 export const studentSpecialtySuggestionsRouter = Router();
 
 export function requiredText(value: unknown, field: string, max: number) {
-  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+  if (typeof value !== 'string' || !value.trim()) {
     throw new AppError(400, 'VALIDATION_ERROR', field + ' is invalid');
   }
-  assertMaxLength(value, field, max);
+  assertTextLimits(value, field, max);
   return value.trim();
 }
 

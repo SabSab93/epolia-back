@@ -434,6 +434,10 @@ describe('Student portfolio routes', () => {
     ['a step without title', { steps: [{ content: 'Texte' }] }],
     ['a blank content', { steps: [{ title: 'Étape', content: '  ' }] }],
     [
+      'NUL in the content',
+      { steps: [{ title: 'Étape', content: 'Texte\nAvec\u0000 NUL' }] },
+    ],
+    [
       'a title over 60 characters',
       { steps: [{ title: 'a'.repeat(61), content: 'Texte' }] },
     ],
@@ -445,6 +449,7 @@ describe('Student portfolio routes', () => {
     const response = await replaceSteps(body);
 
     expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
     expect(prismaMock.studentPortfolioStep.deleteMany).not.toHaveBeenCalled();
   });
 
