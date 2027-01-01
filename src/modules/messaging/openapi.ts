@@ -1,9 +1,15 @@
 const tags = ['Conversations'];
 const security = [{ bearerAuth: [] }];
 const errors = {
-  400: { description: 'Paramètre ou contenu invalide' },
-  401: { description: 'Connexion requise' },
-  403: { description: 'Compte, e-mail ou rôle non autorisé' },
+  400: {
+    description:
+      'Revenez à la liste et sélectionnez à nouveau la fiche ou la conversation.',
+  },
+  401: { description: 'Connectez-vous pour accéder à vos conversations.' },
+  403: {
+    description:
+      'Confirmez votre adresse e-mail si nécessaire ou sélectionnez un espace disponible sur votre compte.',
+  },
 };
 const roles = ['CUSTOMER', 'STUDENT'];
 const role = {
@@ -64,7 +70,7 @@ export const conversationPaths = {
       security,
       summary: 'Ouvrir ou retrouver un fil en tant que particulier',
       description:
-        'Seule une fiche visible dans l’annuaire permet un premier contact. Retrouver un fil ne modifie pas sa date d’activité.',
+        'Seule une fiche visible permet de créer un fil. Dès sa création, l’étudiant peut voir le fil et le prénom disponible du particulier, même sans message. Attendre une action explicite du particulier avant cet appel. Ne jamais le lancer au chargement de la fiche. Retrouver un fil ne modifie pas sa date d’activité.',
       requestBody: {
         required: true,
         content: {
@@ -81,7 +87,10 @@ export const conversationPaths = {
       responses: {
         200: detail,
         ...errors,
-        404: { description: 'Fiche introuvable ou inaccessible' },
+        404: {
+          description:
+            'Cette fiche est indisponible. Revenez à l’annuaire pour choisir un autre étudiant.',
+        },
       },
     },
     get: {
@@ -135,7 +144,10 @@ export const conversationPaths = {
       responses: {
         200: detail,
         ...errors,
-        404: { description: 'Fil introuvable ou absent de cet espace' },
+        404: {
+          description:
+            'Cette conversation est indisponible. Revenez à votre messagerie.',
+        },
       },
     },
   },

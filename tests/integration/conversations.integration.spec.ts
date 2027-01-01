@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
 import { config } from '@/config/env';
+import * as eligibility from '@/modules/students/eligibility';
 import { certificateRenewalDates } from '@/modules/students/verifications/student-verification-validity';
 import { prisma } from '@/prisma/client';
 import {
@@ -96,12 +97,45 @@ database('Private conversation inboxes', () => {
     ]);
   });
 
+  it('finds a thread created before a withdrawal while waiting for the profile lock', async () => {
+    const owner = await customer();
+    const { id } = await directoryStudent('Lena');
+    const threadId = randomUUID();
+    const lock = eligibility.lockStudentProfile;
+    // Force the other opening and withdrawal to commit between the first read and the lock.
+    const pending = jest
+      .spyOn(eligibility, 'lockStudentProfile')
+      .mockImplementationOnce(async (tx, studentId) => {
+        await prisma.conversation.create({
+          data: { id: threadId, customerUserId: owner, studentId },
+        });
+        await prisma.studentProfile.update({
+          where: { userId: studentId },
+          data: { status: 'DRAFT' },
+        });
+        return lock(tx, studentId);
+      });
+    try {
+      const result = await open(owner, id).expect(200);
+      expect(result.body.id).toBe(threadId);
+      expect(result.body.counterpart.firstName).toBeNull();
+    } finally {
+      pending.mockRestore();
+    }
+    await open(await customer(), id).expect(404);
+  });
+
   it('hides other conversations even from a signed-in user who knows the id', async () => {
     const owner = await customer();
     const outsider = await customer();
     const student = await directoryStudent('Lena');
     const { body } = await open(owner, student.id).expect(200);
     const missing = await read(outsider, 'CUSTOMER', randomUUID()).expect(404);
+    expect(missing.body).toEqual({
+      status: 404,
+      code: 'CONVERSATION_NOT_FOUND',
+      message: expect.stringContaining('Return to your inbox'),
+    });
     expect(
       (await read(outsider, 'CUSTOMER', body.id).expect(404)).body,
     ).toEqual(missing.body);
@@ -159,6 +193,11 @@ database('Private conversation inboxes', () => {
     const legacy = await directoryStudent(null);
     const unverified = await directoryStudent('Lena', false);
     const missing = await open(owner, randomUUID()).expect(404);
+    expect(missing.body).toEqual({
+      status: 404,
+      code: 'STUDENT_PROFILE_NOT_FOUND',
+      message: expect.stringContaining('Return to the directory'),
+    });
     for (const studentId of [legacy.id, unverified.id]) {
       expect((await open(owner, studentId).expect(404)).body).toEqual(
         missing.body,
@@ -308,7 +347,12 @@ database('Private conversation inboxes', () => {
       { cursor: 'bad' },
       { cursor: '2025-02-31T00:00:00.000Z_' + randomUUID() },
     ]) {
-      await read(id, 'CUSTOMER').query(params).expect(400);
+      const invalid = await read(id, 'CUSTOMER').query(params).expect(400);
+      expect(invalid.body).toEqual({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Refresh your inbox and try again.',
+      });
     }
   });
 });

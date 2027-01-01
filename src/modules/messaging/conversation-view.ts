@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import type { IConversationDto } from './models/dtos/conversation.dto';
+import type { IConversationDto } from '@/modules/messaging/models/dtos/conversation.dto';
 
 const firstName = { select: { firstName: true } };
 

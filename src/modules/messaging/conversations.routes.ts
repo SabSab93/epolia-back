@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type ErrorRequestHandler } from 'express';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuth } from '@/modules/auth/auth.middleware';
@@ -11,11 +11,11 @@ import {
   inbox,
   pageSize,
   recipientId,
-} from './conversation-input';
+} from '@/modules/messaging/conversation-input';
 import {
   conversationSelect as select,
   conversationView,
-} from './conversation-view';
+} from '@/modules/messaging/conversation-view';
 
 export const conversationsRouter = Router();
 
@@ -44,6 +44,13 @@ conversationsRouter.post('/conversations', async (request, response) => {
 
   await prisma.$transaction(async (tx) => {
     await lockStudentProfile(tx, studentId);
+    // A competing request may have created the thread before the profile was withdrawn.
+    const createdWhileWaiting = await tx.conversation.findUnique({
+      where,
+      select: { id: true },
+    });
+    if (createdWhileWaiting) return;
+
     await getPublicStudentProfile(tx, studentId);
     const identity = await tx.studentPublicIdentity.findUnique({
       where: {
@@ -71,6 +78,27 @@ conversationsRouter.post('/conversations', async (request, response) => {
   });
   response.json(conversationView(conversation, user.id));
 });
+
+// An unpublished, withdrawn or missing profile must give the same guidance.
+const contactError: ErrorRequestHandler = (
+  error,
+  _request,
+  _response,
+  next,
+) => {
+  if (error instanceof AppError && error.code === 'STUDENT_PROFILE_NOT_FOUND') {
+    next(
+      new AppError(
+        404,
+        error.code,
+        'This profile is unavailable. Return to the directory to choose another student.',
+      ),
+    );
+    return;
+  }
+  next(error);
+};
+conversationsRouter.use('/conversations', contactError);
 
 conversationsRouter.get('/conversations', async (request, response) => {
   const user = getAuthUser(response);
@@ -101,6 +129,10 @@ conversationsRouter.get('/conversations/:id', async (request, response) => {
     select,
   });
   if (!row)
-    throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    throw new AppError(
+      404,
+      'CONVERSATION_NOT_FOUND',
+      'This conversation is unavailable. Return to your inbox.',
+    );
   response.json(conversationView(row, user.id));
 });
