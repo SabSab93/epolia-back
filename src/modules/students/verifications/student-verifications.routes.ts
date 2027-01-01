@@ -15,7 +15,12 @@ import {
   UserRole,
   VerificationStatus,
 } from '@prisma/client';
-import { raw, Router, type RequestHandler } from 'express';
+import {
+  raw,
+  Router,
+  type ErrorRequestHandler,
+  type RequestHandler,
+} from 'express';
 import { config } from '@/config/env';
 import {
   approveEducation,
@@ -399,14 +404,22 @@ studentVerificationsRouter.get(
           (!item.replacedOn || item.replacedOn > today),
       ) ?? null;
     const cutoff = studentDocumentReviewCutoff(now);
-    const history = profile.verifications.map((verification) =>
-      serializeCertificateDates(
+    const history = profile.verifications.map((verification) => {
+      const decision =
         verification.status === VerificationStatus.PENDING &&
-          verification.createdAt <= cutoff
+        verification.createdAt <= cutoff
           ? { ...verification, ...expiredStudentVerificationDecision }
-          : verification,
-      ),
-    );
+          : verification;
+      return serializeCertificateDates({
+        ...decision,
+        // Keep the nullable field for existing clients, not the internal result.
+        scanStatus: null,
+        rejectionReason:
+          verification.scanStatus === StudentDocumentScanStatus.DETECTED
+            ? detectedDocumentReason
+            : decision.rejectionReason,
+      });
+    });
     const active = profile.educations.find((row) => row.state === 'VERIFIED');
     const change = profile.educations.find((row) => row.state === 'SUBMITTED');
     const completed =
@@ -465,6 +478,38 @@ studentVerificationsRouter.get(
     });
   },
 );
+
+// Only translate errors on the student routes. Reviewers retain their own contract.
+const studentDocumentError: ErrorRequestHandler = (
+  error,
+  _request,
+  response,
+  next,
+) => {
+  response.set('Cache-Control', 'private, no-store');
+  if (!(error instanceof AppError)) return next(error);
+  switch (error.code) {
+    case 'STUDENT_DOCUMENT_DETECTED':
+      return next(
+        new AppError(422, 'STUDENT_DOCUMENT_REJECTED', detectedDocumentReason),
+      );
+    case 'STUDENT_DOCUMENT_BUSY':
+    case 'STUDENT_DOCUMENT_SCAN_STARTING':
+    case 'STUDENT_DOCUMENT_SCAN_UNAVAILABLE':
+    case 'STUDENT_DOCUMENT_STORAGE_UNAVAILABLE':
+      return next(
+        new AppError(
+          503,
+          'STUDENT_DOCUMENT_UNAVAILABLE',
+          'Le dépôt est temporairement indisponible. Réessayez dans quelques instants.',
+        ),
+      );
+    default:
+      return next(error);
+  }
+};
+
+studentVerificationsRouter.use('/student-verifications', studentDocumentError);
 
 studentVerificationsRouter.use(
   '/admin/student-verifications',

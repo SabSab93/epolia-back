@@ -35,7 +35,7 @@ const abandonedUploadMs = 15 * 60 * 1000;
 const cleanupRetryMs = 5 * 60 * 1000;
 const cleanupNoLongerDue = new Error('Document cleanup is no longer due');
 export const detectedDocumentReason =
-  'Le contrôle de sécurité a refusé ce fichier. Vous pouvez déposer un autre justificatif.';
+  'Ce fichier ne peut pas être accepté. Choisissez un autre document sans rouvrir celui-ci.';
 export const expiredStudentVerificationDecision = {
   status: VerificationStatus.REJECTED,
   rejectionReason:

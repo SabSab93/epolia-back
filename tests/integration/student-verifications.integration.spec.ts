@@ -5,6 +5,7 @@ import { AccountStatus, UserRole, VerificationStatus } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import app from '@/app';
+import { AppError } from '@/errors/app-error';
 import { config } from '@/config/env';
 import * as scanner from '@/modules/students/verifications/student-verification-scanner';
 import { scanStudentDocument } from '@/modules/students/verifications/student-verification-antivirus';
@@ -336,6 +337,39 @@ describeDatabase('Student verification decisions', () => {
     ).toBe(0);
   });
 
+  const unavailable = {
+    status: 503,
+    code: 'STUDENT_DOCUMENT_UNAVAILABLE',
+    message:
+      'Le dépôt est temporairement indisponible. Réessayez dans quelques instants.',
+  };
+  const rejected = {
+    status: 422,
+    code: 'STUDENT_DOCUMENT_REJECTED',
+    message:
+      'Ce fichier ne peut pas être accepté. Choisissez un autre document sans rouvrir celui-ci.',
+  };
+
+  it('keeps diagnostic fields out of preparation responses', async () => {
+    const student = await createAccount(UserRole.STUDENT);
+    const prepare = jest.spyOn(scanner, 'prepareScanner');
+    prepare.mockRejectedValueOnce(
+      new AppError(
+        503,
+        'STUDENT_DOCUMENT_SCAN_UNAVAILABLE',
+        'Internal detail',
+        { reason: 'Internal reason' },
+      ),
+    );
+    await request(app)
+      .get(submitPath + '/prepare')
+      .set('Authorization', student.authorization)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(503, unavailable);
+    expect(scanStudentDocument).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('only lets authenticated students wake the scanner and keeps polls passive', async () => {
     const prepare = jest
       .spyOn(scanner, 'prepareScanner')
@@ -364,7 +398,7 @@ describeDatabase('Student verification decisions', () => {
       .expect('Cache-Control', 'private, no-store')
       .expect(200, { status: 'ready' });
     expect(prepare.mock.calls).toEqual([[true], [false]]);
-    await upload(student.authorization, randomUUID()).expect(503);
+    await upload(student.authorization, randomUUID()).expect(503, unavailable);
     expect(prepare).toHaveBeenLastCalledWith(false);
     expect(scanStudentDocument).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
@@ -377,7 +411,7 @@ describeDatabase('Student verification decisions', () => {
     await request(app)
       .post(path)
       .set('Authorization', student.authorization)
-      .expect(503);
+      .expect(503, unavailable);
     expect(prepare).toHaveBeenCalledTimes(3);
   });
 
@@ -921,7 +955,7 @@ describeDatabase('Student verification decisions', () => {
         { serviceReference: 192, compatible: true, priceCents: 1800 },
       ]);
       jest.mocked(scanStudentDocument).mockResolvedValueOnce('DETECTED');
-      await upload(student.authorization, draft.body.id).expect(422);
+      await upload(student.authorization, draft.body.id).expect(422, rejected);
       await request(app).get(publicPath).expect(200);
       expect((await status()).body.currentStatus).toBe('APPROVED');
       const sent = await upload(student.authorization, draft.body.id).expect(
@@ -1177,10 +1211,8 @@ describeDatabase('Student verification decisions', () => {
     });
     jest.replaceProperty(config, 'supabaseStorageSecret', '');
     await upload(student.authorization, education.id)
-      .expect(503)
-      .expect(({ body }) =>
-        expect(body.code).toBe('STUDENT_DOCUMENT_STORAGE_UNAVAILABLE'),
-      );
+      .expect('Cache-Control', 'private, no-store')
+      .expect(503, unavailable);
     expect(scanStudentDocument).not.toHaveBeenCalled();
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(
@@ -1238,10 +1270,8 @@ describeDatabase('Student verification decisions', () => {
         throw new Error('Storage response lost');
       });
     await upload(student.authorization, education.id)
-      .expect(503)
-      .expect(({ body }) =>
-        expect(body.code).toBe('STUDENT_DOCUMENT_STORAGE_UNAVAILABLE'),
-      );
+      .expect('Cache-Control', 'private, no-store')
+      .expect(503, unavailable);
     expect(objects.size).toBe(0);
     expect(
       await prisma.studentVerification.count({
@@ -1315,7 +1345,7 @@ describeDatabase('Student verification decisions', () => {
       const busy = await upload(student.authorization, education.id).expect(
         503,
       );
-      expect(busy.body.code).toBe('STUDENT_DOCUMENT_BUSY');
+      expect(busy.body).toEqual(unavailable);
       expect(scanStudentDocument).toHaveBeenCalledTimes(3);
     } finally {
       release();
@@ -1338,20 +1368,16 @@ describeDatabase('Student verification decisions', () => {
       .mockResolvedValueOnce('DETECTED');
 
     await upload(student.authorization, education.id)
-      .expect(503)
-      .expect(({ body }) =>
-        expect(body.code).toBe('STUDENT_DOCUMENT_SCAN_UNAVAILABLE'),
-      );
+      .expect('Cache-Control', 'private, no-store')
+      .expect(503, unavailable);
     expect(
       await prisma.studentVerification.count({
         where: { studentId: student.id },
       }),
     ).toBe(0);
     await upload(student.authorization, education.id)
-      .expect(422)
-      .expect(({ body }) =>
-        expect(body.code).toBe('STUDENT_DOCUMENT_DETECTED'),
-      );
+      .expect('Cache-Control', 'private, no-store')
+      .expect(422, rejected);
     const refused = await prisma.studentVerification.findFirstOrThrow({
       where: { studentId: student.id },
     });
@@ -1359,7 +1385,38 @@ describeDatabase('Student verification decisions', () => {
       status: 'REJECTED',
       scanStatus: 'DETECTED',
       schoolDocumentStorageKey: null,
-      rejectionReason: expect.stringContaining('déposer un autre justificatif'),
+      rejectionReason: rejected.message,
+    });
+    const legacyReason = 'Former internal detail';
+    await prisma.studentVerification.update({
+      where: { id: refused.id },
+      data: { rejectionReason: legacyReason },
+    });
+    const readHistory = () =>
+      request(app)
+        .get(ownPath)
+        .set('Authorization', student.authorization)
+        .expect('Cache-Control', 'private, no-store')
+        .expect(200);
+    const decision = await readHistory();
+    expect(decision.body.history[0]).toMatchObject({
+      id: refused.id,
+      status: 'REJECTED',
+      scanStatus: null,
+      rejectionReason: rejected.message,
+    });
+    expect(decision.text).not.toContain(legacyReason);
+    await request(app)
+      .get(adminPath + '/' + refused.id)
+      .set('Authorization', student.authorization)
+      .expect(403);
+    const internal = await request(app)
+      .get(adminPath + '/' + refused.id)
+      .set('Authorization', admin.authorization)
+      .expect(200);
+    expect(internal.body).toMatchObject({
+      scanStatus: 'DETECTED',
+      rejectionReason: legacyReason,
     });
     await request(app)
       .get(adminPath + '/' + refused.id + '/document')
@@ -1374,6 +1431,17 @@ describeDatabase('Student verification decisions', () => {
       status: 'PENDING',
       scanStatus: 'CLEAN',
     });
+    const history = await readHistory();
+    expect(history.body.history).toMatchObject([
+      { id: replacement.body.id, status: 'PENDING', scanStatus: null },
+      {
+        id: refused.id,
+        status: 'REJECTED',
+        scanStatus: null,
+        rejectionReason: rejected.message,
+      },
+    ]);
+    expect(history.text).not.toContain(legacyReason);
     expect(objects.size).toBe(1);
   });
 
