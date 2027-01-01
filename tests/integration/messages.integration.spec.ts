@@ -183,6 +183,7 @@ database('Private conversation messages', () => {
   it('requires visible text to start a conversation and preserves emoji joiners', async () => {
     const { owner, recipient } = await pair();
     for (const text of [
+      '\u2800',
       '\u200B',
       '\u200D',
       '\u2060',
@@ -196,6 +197,8 @@ database('Private conversation messages', () => {
     }
     expect((await owner.list().expect(200)).body.items).toEqual([]);
     await recipient.send('Wait').expect(403);
+    const braille = '⠁\u2800⠃';
+    expect((await owner.send(braille).expect(200)).body.content).toBe(braille);
     const emoji = '👩‍💻';
     expect((await owner.send(emoji).expect(200)).body.content).toBe(emoji);
   });

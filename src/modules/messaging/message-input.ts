@@ -22,9 +22,10 @@ export function sendingKey(value: string | undefined) {
   return value.toLowerCase();
 }
 
-// Ignore formatting-only drafts without removing joiners from words or emoji.
+// A blank braille cell (U+2800) is not Unicode whitespace. Check for content
+// without stripping cells in braille text or joiners in words and emoji.
 const hasVisibleText =
-  /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+  /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 export function messageContent(body: unknown) {
   if (
