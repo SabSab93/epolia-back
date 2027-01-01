@@ -3,6 +3,8 @@ import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
 import { requireAuth } from '@/modules/auth/auth.middleware';
 import { lockStudentProfile } from '@/modules/students/eligibility';
+import { checkMessagingLimit } from '@/modules/messaging/messaging-limits';
+import { writeConversation } from '@/modules/messaging/message-write';
 import { messagesRouter } from '@/modules/messaging/messages.routes';
 import { assertFirstContact } from '@/modules/messaging/first-contact';
 import { prisma } from '@/prisma/client';
@@ -43,7 +45,7 @@ conversationsRouter.post('/conversations', async (request, response) => {
     return;
   }
 
-  await prisma.$transaction(async (tx) => {
+  await writeConversation('open', async (tx) => {
     await lockStudentProfile(tx, studentId);
     // A competing request may have created the thread before the profile was withdrawn.
     const createdWhileWaiting = await tx.conversation.findUnique({
@@ -53,6 +55,7 @@ conversationsRouter.post('/conversations', async (request, response) => {
     if (createdWhileWaiting) return;
 
     await assertFirstContact(tx, studentId);
+    await checkMessagingLimit(tx, user.id, 'conversation');
 
     // The unique pair also handles two requests that both saw no previous thread.
     await tx.conversation.createMany({ data: [pair], skipDuplicates: true });
@@ -66,27 +69,6 @@ conversationsRouter.post('/conversations', async (request, response) => {
 });
 
 conversationsRouter.use(messagesRouter);
-
-// An unpublished, withdrawn or missing profile must give the same guidance.
-const contactError: ErrorRequestHandler = (
-  error,
-  _request,
-  _response,
-  next,
-) => {
-  if (error instanceof AppError && error.code === 'STUDENT_PROFILE_NOT_FOUND') {
-    next(
-      new AppError(
-        404,
-        error.code,
-        'This profile is unavailable. Return to the directory to choose another student.',
-      ),
-    );
-    return;
-  }
-  next(error);
-};
-conversationsRouter.use('/conversations', contactError);
 
 conversationsRouter.get('/conversations', async (request, response) => {
   const user = getAuthUser(response);
@@ -124,3 +106,37 @@ conversationsRouter.get('/conversations/:id', async (request, response) => {
     );
   response.json(conversationView(row, user.id));
 });
+
+// A database error can contain message text, including lines resembling stack frames.
+const messagingError: ErrorRequestHandler = (
+  error,
+  request,
+  response,
+  next,
+) => {
+  if (!(error instanceof AppError)) {
+    console.error(`Unexpected error in messaging (${request.method})`);
+    return next(
+      new AppError(
+        500,
+        'INTERNAL_SERVER_ERROR',
+        'Refresh your inbox and try again.',
+      ),
+    );
+  }
+  if (error.code === 'STUDENT_PROFILE_NOT_FOUND') {
+    return next(
+      new AppError(
+        404,
+        error.code,
+        'This profile is unavailable. Return to the directory to choose another student.',
+      ),
+    );
+  }
+  const delay = error.details?.retryAfterSeconds;
+  if (error.status === 429 && typeof delay === 'number') {
+    response.set('Retry-After', String(delay));
+  }
+  next(error);
+};
+conversationsRouter.use('/conversations', messagingError);

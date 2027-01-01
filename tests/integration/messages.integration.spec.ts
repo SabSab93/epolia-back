@@ -35,8 +35,8 @@ async function pair() {
     data: { customerUserId: customer, studentId: student },
   });
   threads.push(id);
-  const path = inbox + '/' + id + '/messages';
-  function as(userId: string, role: string) {
+  function as(userId: string, role: string, threadId = id) {
+    const path = inbox + '/' + threadId + '/messages';
     const headers = { Authorization: auth(userId) };
     return {
       send: (content: string, key: string = randomUUID()) =>
@@ -63,7 +63,7 @@ async function pair() {
     customer,
     student,
     id,
-    path,
+    path: inbox + '/' + id + '/messages',
     as,
     owner: as(customer, 'CUSTOMER'),
     recipient: as(student, 'STUDENT'),
@@ -78,6 +78,120 @@ database('Private conversation messages', () => {
     await removeDirectoryStudents();
   });
   afterAll(() => prisma.$disconnect());
+
+  it('shares the sending limit across roles, including withdrawn messages but not retries', async () => {
+    const { owner, recipient, customer, as } = await pair();
+    const other = await pair();
+    const second = await prisma.conversation.create({
+      data: { customerUserId: other.customer, studentId: customer },
+    });
+    threads.push(second.id);
+    await prisma.message.create({
+      data: {
+        conversationId: second.id,
+        senderUserId: other.customer,
+        content: 'Question',
+      },
+    });
+    await prisma.message.createMany({
+      data: Array.from({ length: 28 }, () => ({
+        conversationId: second.id,
+        senderUserId: customer,
+        content: 'Answer',
+      })),
+    });
+    const first = await owner.send('First').expect(200);
+    await recipient.send('Reply').expect(200);
+    await owner.withdraw(first.body.id).expect(204);
+    const senders = [owner, as(customer, 'STUDENT', second.id)];
+    const results = await Promise.all(
+      senders.map((sender) => sender.send('Next')),
+    );
+    expect(results.map((result) => result.status).sort()).toEqual([200, 429]);
+    const limited = results.find((result) => result.status === 429)!;
+    expect(limited.body.code).toBe('RATE_LIMITED');
+    expect(limited.body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(limited.body.retryAfterSeconds).toBeLessThanOrEqual(60);
+    expect(limited.headers['retry-after']).toBe(
+      String(limited.body.retryAfterSeconds),
+    );
+    expect(
+      await prisma.message.count({ where: { senderUserId: customer } }),
+    ).toBe(30);
+
+    const index = results.findIndex((result) => result.status === 200);
+    const sent = results[index].body;
+    const retry = await senders[index].send('Next', sent.id).expect(200);
+    expect(retry.body).toEqual(sent);
+    expect(
+      (await owner.send('First', first.body.id).expect(200)).body.content,
+    ).toBeNull();
+    await as(other.customer, 'CUSTOMER').send('Third party').expect(404);
+    await recipient.send('Another reply').expect(200);
+    await senders[index].withdraw(sent.id).expect(204);
+    await owner.send('Still limited').expect(429);
+    await prisma.message.update({
+      where: { id: first.body.id },
+      data: { createdAt: new Date(Date.now() - 61_000) },
+    });
+    await owner.send('After the window').expect(200);
+    expect(
+      await prisma.message.count({ where: { senderUserId: customer } }),
+    ).toBe(31);
+  });
+
+  it('refuses a revoked session on all routes without affecting the other participant', async () => {
+    const { id, customer, student, owner, recipient } = await pair();
+    const message = await owner.send('Question').expect(200);
+    await prisma.user.update({
+      where: { id: customer },
+      data: { sessionVersion: { increment: 1 } },
+    });
+    const header = { Authorization: auth(customer) };
+    await request(app)
+      .post(inbox)
+      .set(header)
+      .send({ studentId: student })
+      .expect(401);
+    await request(app)
+      .get(inbox)
+      .set(header)
+      .query({ role: 'CUSTOMER' })
+      .expect(401);
+    await request(app)
+      .get(inbox + '/' + id)
+      .set(header)
+      .query({ role: 'CUSTOMER' })
+      .expect(401);
+    await owner.list().expect(401);
+    await owner.read(message.body.id).expect(401);
+    await owner.send('Question', message.body.id).expect(401);
+    await owner.send('Another').expect(401);
+    await owner.withdraw(message.body.id).expect(401);
+    expect(
+      (await recipient.read(message.body.id).expect(200)).body.content,
+    ).toBe('Question');
+  });
+
+  it('keeps message text and private identifiers out of error logs and responses', async () => {
+    const { id, owner } = await pair();
+    const content = 'Meet me\n    at the private address';
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = jest
+      .spyOn(prisma, '$transaction')
+      .mockRejectedValueOnce(new Error(content));
+    try {
+      const result = await owner.send(content).expect(500);
+      expect(log).toHaveBeenCalled();
+      const output = JSON.stringify(log.mock.calls) + result.text;
+      expect(output).not.toContain('Meet me');
+      expect(output).not.toContain('private address');
+      expect(output).not.toContain(id);
+    } finally {
+      failure.mockRestore();
+      log.mockRestore();
+    }
+  });
 
   it('saves one message across concurrent retries and only bumps the inbox for new sends', async () => {
     const { owner, recipient, customer, id } = await pair();
