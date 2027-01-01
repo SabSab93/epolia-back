@@ -32,7 +32,9 @@
       "Admin": "0.1.0"
     },
     "costInCents": 0,
-    "reviewedMigrations": {},
+    "reviewedMigrations": {
+      "20270101090000_registration_challenges": "e9d2c63ecdbd3d7ea850c925295cc7ed4cb8dbd6"
+    },
     "lastRun": 0,
     "simulation": {
       "database": "dev",
