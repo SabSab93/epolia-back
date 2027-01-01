@@ -8,7 +8,12 @@ const resetToken = {
 };
 
 const registrationEmail = { type: 'string', format: 'email', maxLength: 254 };
-const registrationToken = { type: 'string', minLength: 43, maxLength: 43 };
+const registrationToken = {
+  type: 'string',
+  minLength: 43,
+  maxLength: 43,
+  pattern: '^[A-Za-z0-9_-]{43}$',
+};
 export const authPaths = {
   '/api/auth/password-reset/inspect': {
     post: {
@@ -123,7 +128,7 @@ export const authPaths = {
       responses: {
         202: {
           description:
-            'Enter the latest code. No account or session is created.',
+            'Enter the latest code. A recent active code may be reused without sending another email. No account or session is created.',
         },
         400: { description: 'VALIDATION_ERROR: check the email address.' },
         429: { description: 'Please try again later.' },

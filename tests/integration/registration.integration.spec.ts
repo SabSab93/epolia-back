@@ -211,6 +211,24 @@ databaseTests('Registration before account creation with PostgreSQL', () => {
     await register(email, proof.body.registrationToken).expect(201);
   });
 
+  it('accepts only the most recent confirmation across devices', async () => {
+    const email = address();
+    await ask(email).expect(202);
+    await ask(email).expect(202);
+    expect(mail).toHaveBeenCalledTimes(1);
+    const first = await verify(email, receivedCode()).expect(200);
+    await skipCooldown(email);
+    await ask(email).expect(202);
+    const second = await verify(email, receivedCode()).expect(200);
+    await register(email, first.body.registrationToken)
+      .expect(400)
+      .expect(({ body }) =>
+        expect(body.code).toBe('REGISTRATION_VERIFICATION_REQUIRED'),
+      );
+    await register(email, second.body.registrationToken).expect(201);
+    expect(await prisma.user.count({ where: { email } })).toBe(1);
+  });
+
   it('checks both expiries before maintenance and purges abandoned requests', async () => {
     const email = address();
     await ask(email).expect(202);
