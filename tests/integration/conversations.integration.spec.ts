@@ -214,10 +214,17 @@ database('Private conversation inboxes', () => {
       mine: true,
       text: text + '…',
     });
-    expect((await read(owner, 'CUSTOMER', first.id)).body).toEqual({
+    expect((await read(owner, 'CUSTOMER', first.id)).body).toEqual(first);
+    const latest = await request(app)
+      .get(path + '/' + first.id + '/messages')
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(owner))
+      .expect(200);
+    expect(latest.body.conversation).toEqual({
       ...first,
       preview: { withdrawn: false, mine: false, text: text + '…' },
     });
+    expect(latest.body.items.at(-1).id).toBe(high);
     expect((await read(await customer(), 'CUSTOMER')).body.items).toEqual([]);
     const prefix = '🙂'.repeat(119);
     for (const ending of ['👩🏽‍💻', 'e\u0301']) {

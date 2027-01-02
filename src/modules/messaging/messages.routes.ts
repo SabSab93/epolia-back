@@ -11,6 +11,11 @@ import {
   messageId,
   sendingKey,
 } from '@/modules/messaging/message-input';
+import {
+  conversationSelect,
+  conversationView,
+  attachPreview,
+} from '@/modules/messaging/conversation-view';
 import { messageSelect, messageView } from '@/modules/messaging/message-view';
 import {
   sendMessage,
@@ -49,52 +54,63 @@ messagesRouter.get(path, async (request, response) => {
     request.query.cursor === undefined
       ? undefined
       : messageId(request.query.cursor);
-  const anchor = cursor
-    ? await prisma.message.findFirst({
-        where: { id: cursor, conversation: thread },
-        select: { createdAt: true },
-      })
-    : null;
-  if (cursor && !anchor)
-    throw new AppError(
-      400,
-      'INVALID_MESSAGE_PAGE',
-      'Refresh the conversation to start again.',
-    );
-  if (
-    !cursor &&
-    !(await prisma.conversation.findUnique({
-      where: thread,
-      select: { id: true },
-    }))
-  )
-    throw new AppError(
-      404,
-      'CONVERSATION_NOT_FOUND',
-      'This conversation is unavailable. Return to your inbox.',
-    );
+  const page = await prisma.$transaction(
+    async (tx) => {
+      const anchor = cursor
+        ? await tx.message.findFirst({
+            where: { id: cursor, conversation: thread },
+            select: { createdAt: true },
+          })
+        : null;
+      if (cursor && !anchor)
+        throw new AppError(
+          400,
+          'INVALID_MESSAGE_PAGE',
+          'Refresh the conversation to start again.',
+        );
+      const row = cursor
+        ? null
+        : await tx.conversation.findUnique({
+            where: thread,
+            select: conversationSelect,
+          });
+      if (!cursor && !row)
+        throw new AppError(
+          404,
+          'CONVERSATION_NOT_FOUND',
+          'This conversation is unavailable. Return to your inbox.',
+        );
 
-  // Bound the index scan. Prisma's cursor still compares the full database timestamp and ID.
-  const rows = await prisma.message.findMany({
-    where: {
-      conversationId: thread.id,
-      createdAt: anchor
-        ? { lt: new Date(anchor.createdAt.getTime() + 1) }
-        : undefined,
+      // Bound the index scan. Prisma's cursor still compares the full database timestamp and ID.
+      const rows = await tx.message.findMany({
+        where: {
+          conversationId: thread.id,
+          createdAt: anchor
+            ? { lt: new Date(anchor.createdAt.getTime() + 1) }
+            : undefined,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        cursor: cursor ? { id: cursor } : undefined,
+        skip: cursor ? 1 : 0,
+        take: limit + 1,
+        select: messageSelect,
+      });
+      const more = rows.length > limit;
+      if (more) rows.pop();
+      const nextCursor = more ? rows.at(-1)?.id : null;
+      const items = rows
+        .reverse()
+        .map((message) => messageView(message, user.id));
+      if (!row) return { items, nextCursor };
+      // Derive the summary from the same authorized page, never a second read.
+      const conversation = conversationView(row, user.id);
+      const last = items.at(-1);
+      if (last) attachPreview(conversation, last.content, last.mine);
+      return { conversation, items, nextCursor };
     },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    cursor: cursor ? { id: cursor } : undefined,
-    skip: cursor ? 1 : 0,
-    take: limit + 1,
-    select: messageSelect,
-  });
-  const more = rows.length > limit;
-  if (more) rows.pop();
-  const nextCursor = more ? rows.at(-1)?.id : null;
-  response.json({
-    items: rows.reverse().map((row) => messageView(row, user.id)),
-    nextCursor,
-  });
+    { isolationLevel: 'RepeatableRead' },
+  );
+  response.json(page);
 });
 
 messagesRouter.get(item, async (request, response) => {

@@ -286,13 +286,14 @@ export const conversationPaths = {
       responses: {
         200: {
           description:
-            'Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil. Une page de messages retirés ne suffit pas pour conclure que tout le fil est retiré.',
+            'Sans curseur, la réponse inclut la conversation et son aperçu éventuel calculé sur les mêmes messages. Le fil reste accessible avant le premier envoi. Avec un curseur, la réponse contient uniquement la page précédente et son curseur. Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil. Une page de messages retirés ne suffit pas pour conclure que tout le fil est retiré.',
           content: {
             'application/json': {
               schema: {
                 type: 'object',
                 required: ['items', 'nextCursor'],
                 properties: {
+                  conversation: inboxConversation,
                   items: { type: 'array', items: message },
                   nextCursor: { ...uuid, nullable: true },
                 },
@@ -419,11 +420,7 @@ export const conversationPaths = {
         { name: 'id', in: 'path', required: true, schema: uuid },
       ],
       responses: {
-        200: {
-          description:
-            'Le fil reste accessible avant le premier envoi. Un aperçu autorisé permet de mettre à jour la liste au retour.',
-          content: { 'application/json': { schema: inboxConversation } },
-        },
+        200: detail,
         ...errors,
         404: {
           description:

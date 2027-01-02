@@ -58,6 +58,20 @@ function previewText(text: string) {
   return text.slice(0, end) + '…';
 }
 
+export function attachPreview(
+  item: IInboxConversationDto,
+  content: string | null,
+  mine: boolean,
+) {
+  if (!item.counterpart.firstName?.trim()) return;
+  if (content === null) {
+    item.preview = { withdrawn: true };
+    return;
+  }
+  const text = content.replace(/\s+/gu, ' ').trim();
+  if (text) item.preview = { withdrawn: false, mine, text: previewText(text) };
+}
+
 // Only use IDs from the authorized page. One indexed lookup per thread in a
 // single query, even when histories are long. Mask removed content in SQL.
 export async function addInboxPreviews(
@@ -78,9 +92,7 @@ export async function addInboxPreviews(
     { id: string; mine: boolean; text: string | null }[]
   >`
     SELECT page.id, latest.sender_user_id = ${viewerId}::uuid AS mine,
-           CASE WHEN latest.deleted_at IS NULL THEN
-             left(btrim(regexp_replace(latest.content, '[[:space:]]+', ' ', 'g')), 121)
-           END AS text
+           CASE WHEN latest.deleted_at IS NULL THEN latest.content END AS text
     FROM unnest(ARRAY[${ids}]::uuid[]) AS page(id)
     CROSS JOIN LATERAL (
       SELECT sender_user_id, deleted_at, content FROM messages
@@ -91,15 +103,6 @@ export async function addInboxPreviews(
   `;
   for (const { id, text, mine } of rows) {
     const item = visible.get(id);
-    if (!item) continue;
-    if (text === null) {
-      item.preview = { withdrawn: true };
-    } else if (text.trim()) {
-      item.preview = {
-        withdrawn: false,
-        mine,
-        text: previewText(text),
-      };
-    }
+    if (item) attachPreview(item, text, mine);
   }
 }

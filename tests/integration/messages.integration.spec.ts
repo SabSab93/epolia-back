@@ -341,6 +341,25 @@ database('Private conversation messages', () => {
     expect((await owner.send(emoji).expect(200)).body.content).toBe(emoji);
   });
 
+  it('returns a consistent summary with the latest page, including a withdrawal followed by a new send', async () => {
+    const { owner, id } = await pair();
+    const empty = await owner.list().expect(200);
+    expect(empty.body.conversation.id).toBe(id);
+    expect(empty.body.conversation).not.toHaveProperty('preview');
+    const sent = await owner.send('Removed text').expect(200);
+    await owner.withdraw(sent.body.id).expect(204);
+    const reply = await owner.send('Follow-up').expect(200);
+    const latest = await owner.list().expect(200);
+    expect(latest.text).not.toContain('Removed text');
+    expect(latest.body.conversation).toMatchObject({
+      id,
+      updatedAt: reply.body.createdAt,
+      preview: { withdrawn: false, mine: true, text: 'Follow-up' },
+    });
+    expect(latest.body.items.at(-1).id).toBe(reply.body.id);
+    expect(latest.body.items[0].content).toBeNull();
+  });
+
   it('masks a withdrawn message for both participants, including retries, without losing the original', async () => {
     const { owner, recipient } = await pair();
     const text = 'Only for the recipient';
@@ -356,10 +375,11 @@ database('Private conversation messages', () => {
         content: null,
         withdrawUntil: null,
       });
-      expect((await actor.list().expect(200)).body).toEqual({
-        items: [read.body],
-        nextCursor: null,
-      });
+      const latest = await actor.list().expect(200);
+      expect(latest.body.items).toEqual([read.body]);
+      expect(latest.body.nextCursor).toBeNull();
+      expect(latest.body.conversation.preview).toEqual({ withdrawn: true });
+      expect(latest.text).not.toContain(text);
     }
     const retry = await owner.send(text, body.id).expect(200);
     expect(retry.body.content).toBeNull();
@@ -544,5 +564,6 @@ database('Private conversation messages', () => {
       .expect(200);
     expect(older.body.items.map((item) => item.id)).toEqual(ids.slice(0, 2));
     expect(older.body.nextCursor).toBeNull();
+    expect(older.body).not.toHaveProperty('conversation');
   });
 });

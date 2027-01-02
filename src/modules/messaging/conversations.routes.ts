@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client';
 import { Router, type ErrorRequestHandler } from 'express';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
@@ -72,36 +71,6 @@ conversationsRouter.post('/conversations', async (request, response) => {
 
 conversationsRouter.use(messagesRouter);
 
-// Both the list and the detail used on return share one projection.
-// Resolve visibility, activity and previews against the same snapshot.
-function conversationPage(
-  where: Prisma.ConversationWhereInput,
-  viewerId: string,
-  limit: number,
-) {
-  return prisma.$transaction(
-    async (tx) => {
-      const rows = await tx.conversation.findMany({
-        where,
-        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-        take: limit + 1,
-        select,
-      });
-      const hasMore = rows.length > limit;
-      if (hasMore) rows.pop();
-      const last = rows.at(-1);
-      const items = rows.map((row) => conversationView(row, viewerId));
-      await addInboxPreviews(tx, items, viewerId);
-      return {
-        items,
-        nextCursor:
-          hasMore && last ? last.updatedAt.toISOString() + '_' + last.id : null,
-      };
-    },
-    { isolationLevel: 'RepeatableRead' },
-  );
-}
-
 conversationsRouter.get('/conversations', async (request, response) => {
   const user = getAuthUser(response);
   const filter = inbox(user, request.query.role);
@@ -112,23 +81,45 @@ conversationsRouter.get('/conversations', async (request, response) => {
     // A withdrawn message still counts. Opening a profile alone does not.
     messages: { some: {} },
   };
-  response.json(await conversationPage(where, user.id, limit));
+  // Resolve visibility, activity and previews against the same snapshot.
+  const page = await prisma.$transaction(
+    async (tx) => {
+      const rows = await tx.conversation.findMany({
+        where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select,
+      });
+      const hasMore = rows.length > limit;
+      if (hasMore) rows.pop();
+      const last = rows.at(-1);
+      const items = rows.map((row) => conversationView(row, user.id));
+      await addInboxPreviews(tx, items, user.id);
+      return {
+        items,
+        nextCursor:
+          hasMore && last ? last.updatedAt.toISOString() + '_' + last.id : null,
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
+  response.json(page);
 });
 
 conversationsRouter.get('/conversations/:id', async (request, response) => {
   const user = getAuthUser(response);
   const filter = inbox(user, request.query.role);
-  const where = { ...filter, id: conversationId(request.params.id) };
-  const {
-    items: [row],
-  } = await conversationPage(where, user.id, 1);
+  const row = await prisma.conversation.findFirst({
+    where: { ...filter, id: conversationId(request.params.id) },
+    select,
+  });
   if (!row)
     throw new AppError(
       404,
       'CONVERSATION_NOT_FOUND',
       'This conversation is unavailable. Return to your inbox.',
     );
-  response.json(row);
+  response.json(conversationView(row, user.id));
 });
 
 // A database error can contain message text, including lines resembling stack frames.
