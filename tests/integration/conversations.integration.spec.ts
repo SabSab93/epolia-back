@@ -124,7 +124,7 @@ database('Private conversation inboxes', () => {
     expect(second.body).toEqual(first.body);
     expect((await open(owner, id).expect(200)).body).toEqual(first.body);
     expect((await read(owner, 'CUSTOMER').expect(200)).body).toEqual({
-      items: [first.body],
+      items: [],
       nextCursor: null,
     });
     const studentView = await read(id, 'STUDENT', first.body.id).expect(200);
@@ -132,9 +132,148 @@ database('Private conversation inboxes', () => {
       ...first.body,
       counterpart: { role: 'CUSTOMER', firstName: 'Alex' },
     });
-    expect((await read(id, 'STUDENT').expect(200)).body.items).toEqual([
-      studentView.body,
+    expect((await read(id, 'STUDENT').expect(200)).body.items).toEqual([]);
+    const sent = await request(app)
+      .post(path + '/' + first.body.id + '/messages')
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(owner))
+      .set('Idempotency-Key', randomUUID())
+      .send({ content: 'First' })
+      .expect(200);
+    for (const [userId, role] of [
+      [id, 'STUDENT'],
+      [owner, 'CUSTOMER'],
+    ]) {
+      expect((await read(userId, role).expect(200)).body.items).toMatchObject([
+        { id: first.body.id, preview: { text: 'First' } },
+      ]);
+    }
+    await request(app)
+      .delete(path + '/' + first.body.id + '/messages/' + sent.body.id)
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(owner))
+      .expect(204);
+    expect((await read(id, 'STUDENT').expect(200)).body.items).toMatchObject([
+      { id: first.body.id, preview: { withdrawn: true } },
     ]);
+  });
+
+  it('limits previews to the last message of each visible thread in the selected inbox', async () => {
+    const owner = await customer();
+    const student = await directoryStudent('Lena');
+    const other = await directoryStudent('Lou');
+    const { body: first } = await open(owner, student.id).expect(200);
+    const { body: second } = await open(owner, other.id).expect(200);
+    const [low, high] = [randomUUID(), randomUUID()].sort();
+    const createdAt = new Date();
+    const text = '🙂'.repeat(120);
+    await prisma.message.createMany({
+      data: [
+        {
+          conversationId: first.id,
+          senderUserId: student.id,
+          id: high,
+          content: text + 'private tail',
+          createdAt,
+        },
+        {
+          conversationId: first.id,
+          senderUserId: owner,
+          id: low,
+          content: 'Previous',
+          createdAt,
+        },
+        {
+          conversationId: second.id,
+          senderUserId: owner,
+          content: 'Hello\nthere',
+          createdAt,
+        },
+      ],
+    });
+
+    const page = await read(owner, 'CUSTOMER').query({ limit: 1 }).expect(200);
+    expect(page.headers['cache-control']).toBe('private, no-store');
+    const next = await read(owner, 'CUSTOMER')
+      .query({ cursor: page.body.nextCursor, limit: 1 })
+      .expect(200);
+    expect([...page.body.items, ...next.body.items]).toEqual(
+      expect.arrayContaining([
+        {
+          ...first,
+          preview: { withdrawn: false, mine: false, text: text + '…' },
+        },
+        {
+          ...second,
+          preview: { withdrawn: false, mine: true, text: 'Hello there' },
+        },
+      ]),
+    );
+    expect((await read(student.id, 'STUDENT')).body.items[0].preview).toEqual({
+      withdrawn: false,
+      mine: true,
+      text: text + '…',
+    });
+    expect((await read(owner, 'CUSTOMER', first.id)).body).toEqual(first);
+    const latest = await request(app)
+      .get(path + '/' + first.id + '/messages')
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(owner))
+      .expect(200);
+    expect(latest.body.conversation).toEqual({
+      ...first,
+      preview: { withdrawn: false, mine: false, text: text + '…' },
+    });
+    expect(latest.body.items.at(-1).id).toBe(high);
+    expect((await read(await customer(), 'CUSTOMER')).body.items).toEqual([]);
+    const prefix = '🙂'.repeat(119);
+    for (const ending of ['👩🏽‍💻', 'e\u0301']) {
+      await prisma.message.update({
+        where: { id: high },
+        data: { content: prefix + ending },
+      });
+      expect(
+        (await read(student.id, 'STUDENT')).body.items[0].preview.text,
+      ).toBe(prefix + '…');
+    }
+    await prisma.message.update({
+      where: { id: high },
+      data: { deletedAt: new Date() },
+    });
+    for (const [id, role] of [
+      [owner, 'CUSTOMER'],
+      [student.id, 'STUDENT'],
+    ]) {
+      const list = await read(id, role).expect(200);
+      expect(
+        list.body.items.find((row: { id: string }) => row.id === first.id)
+          .preview,
+      ).toEqual({ withdrawn: true });
+      expect(list.text).not.toContain('Previous');
+      expect(list.text).not.toContain('private tail');
+    }
+  });
+
+  it('omits previews when the identity disappears or exchanges are suspended', async () => {
+    const owner = await customer();
+    const { id } = await directoryStudent('Lena');
+    const { body } = await open(owner, id).expect(200);
+    await prisma.message.create({
+      data: {
+        conversationId: body.id,
+        senderUserId: owner,
+        content: 'Private',
+      },
+    });
+    for (const status of ['DRAFT', 'SUSPENDED'] as const) {
+      await prisma.studentProfile.update({
+        where: { userId: id },
+        data: { status },
+      });
+      const page = await read(owner, 'CUSTOMER').expect(200);
+      expect(page.body.items[0]).not.toHaveProperty('preview');
+      expect(page.text).not.toContain('Private');
+    }
   });
 
   it('finds a thread created before a withdrawal while waiting for the profile lock', async () => {
@@ -205,12 +344,30 @@ database('Private conversation inboxes', () => {
     await open(dual.id, dual.id.toUpperCase()).expect(400);
     await read(dual.id, 'STUDENT', initiated.body.id).expect(404);
     await read(dual.id, 'CUSTOMER', received.body.id).expect(404);
-    expect((await read(dual.id, 'CUSTOMER').expect(200)).body.items).toEqual([
-      initiated.body,
-    ]);
+    expect((await read(dual.id, 'CUSTOMER').expect(200)).body.items).toEqual(
+      [],
+    );
+    expect((await read(dual.id, 'STUDENT').expect(200)).body.items).toEqual([]);
+    await prisma.message.createMany({
+      data: [
+        {
+          conversationId: received.body.id,
+          senderUserId: owner,
+          content: 'Only student',
+        },
+        {
+          conversationId: initiated.body.id,
+          senderUserId: dual.id,
+          content: 'Only customer',
+        },
+      ],
+    });
     expect(
-      (await read(dual.id, 'STUDENT').expect(200)).body.items,
-    ).toMatchObject([{ id: received.body.id }]);
+      (await read(dual.id, 'STUDENT')).body.items.map((row) => row.preview),
+    ).toEqual([{ withdrawn: false, mine: false, text: 'Only student' }]);
+    expect(
+      (await read(dual.id, 'CUSTOMER')).body.items.map((row) => row.preview),
+    ).toEqual([{ withdrawn: false, mine: true, text: 'Only customer' }]);
     await prisma.studentProfile.update({
       where: { userId: dual.id },
       data: { status: 'SUSPENDED' },
@@ -297,6 +454,13 @@ database('Private conversation inboxes', () => {
     const owner = await customer();
     const { id } = await directoryStudent('Lena');
     const { body } = await open(owner, id).expect(200);
+    await prisma.message.create({
+      data: {
+        conversationId: body.id,
+        senderUserId: owner,
+        content: 'Private',
+      },
+    });
     await prisma.user.update({ where: { id }, data: { status: 'SUSPENDED' } });
     await read(id, 'STUDENT', body.id).expect(403);
     await open(await customer(), id).expect(404);
@@ -318,6 +482,13 @@ database('Private conversation inboxes', () => {
     const student = await directoryStudent('Lena');
     const outsider = await directoryStudent('Lou');
     const { body } = await open(owner, student.id).expect(200);
+    await prisma.message.create({
+      data: {
+        conversationId: body.id,
+        senderUserId: owner,
+        content: 'Private',
+      },
+    });
     await prisma.user.update({
       where: { id: owner },
       data: { status: 'SUSPENDED' },
@@ -348,6 +519,15 @@ database('Private conversation inboxes', () => {
       const { body } = await open(owner, student.id).expect(200);
       ids.push(body.id);
     }
+    await prisma.message.createMany({
+      data: ids.map((conversationId) => ({
+        conversationId,
+        senderUserId: owner,
+        content: 'Hello',
+      })),
+    });
+    // A newer empty conversation must not take a place on either page.
+    await open(owner, (await directoryStudent('Emma')).id).expect(200);
     const [latest, ...tied] = ids;
     await prisma.conversation.updateMany({
       where: { id: { in: tied } },

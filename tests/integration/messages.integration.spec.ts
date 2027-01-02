@@ -177,7 +177,7 @@ database('Private conversation messages', () => {
   });
 
   it('keeps message text and private identifiers out of error logs and responses', async () => {
-    const { id, owner } = await pair();
+    const { id, owner, customer } = await pair();
     const content = 'Meet me\n    at the private address';
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const failure = jest
@@ -186,7 +186,13 @@ database('Private conversation messages', () => {
     try {
       const result = await owner.send(content).expect(500);
       expect(log).toHaveBeenCalled();
-      const output = JSON.stringify(log.mock.calls) + result.text;
+      failure.mockRejectedValueOnce(new Error(content));
+      const list = await request(app)
+        .get(inbox)
+        .query({ role: 'CUSTOMER' })
+        .set('Authorization', auth(customer))
+        .expect(500);
+      const output = JSON.stringify(log.mock.calls) + result.text + list.text;
       expect(output).not.toContain('Meet me');
       expect(output).not.toContain('private address');
       expect(output).not.toContain(id);
@@ -237,7 +243,22 @@ database('Private conversation messages', () => {
       .set('Authorization', auth(customer))
       .expect(200);
     expect(page.body.items[0].updatedAt).toBe(reply.body.createdAt);
-    expect(page.text).not.toContain('Private');
+    expect(page.body.items[0].preview).toEqual({
+      withdrawn: false,
+      mine: false,
+      text: 'Private reply',
+    });
+    expect(page.text).not.toContain(content);
+    expect(page.text).not.toContain(reply.body.id);
+    expect(page.text).not.toContain(customer);
+    await recipient.withdraw(reply.body.id).expect(204);
+    const removed = await request(app)
+      .get(inbox)
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(customer))
+      .expect(200);
+    expect(removed.body.items[0].preview).toEqual({ withdrawn: true });
+    expect(removed.text).not.toContain('Private');
     expect((await owner.list().expect(200)).body.items).toHaveLength(2);
   });
 
@@ -320,6 +341,25 @@ database('Private conversation messages', () => {
     expect((await owner.send(emoji).expect(200)).body.content).toBe(emoji);
   });
 
+  it('returns a consistent summary with the latest page, including a withdrawal followed by a new send', async () => {
+    const { owner, id } = await pair();
+    const empty = await owner.list().expect(200);
+    expect(empty.body.conversation.id).toBe(id);
+    expect(empty.body.conversation).not.toHaveProperty('preview');
+    const sent = await owner.send('Removed text').expect(200);
+    await owner.withdraw(sent.body.id).expect(204);
+    const reply = await owner.send('Follow-up').expect(200);
+    const latest = await owner.list().expect(200);
+    expect(latest.text).not.toContain('Removed text');
+    expect(latest.body.conversation).toMatchObject({
+      id,
+      updatedAt: reply.body.createdAt,
+      preview: { withdrawn: false, mine: true, text: 'Follow-up' },
+    });
+    expect(latest.body.items.at(-1).id).toBe(reply.body.id);
+    expect(latest.body.items[0].content).toBeNull();
+  });
+
   it('masks a withdrawn message for both participants, including retries, without losing the original', async () => {
     const { owner, recipient } = await pair();
     const text = 'Only for the recipient';
@@ -335,10 +375,11 @@ database('Private conversation messages', () => {
         content: null,
         withdrawUntil: null,
       });
-      expect((await actor.list().expect(200)).body).toEqual({
-        items: [read.body],
-        nextCursor: null,
-      });
+      const latest = await actor.list().expect(200);
+      expect(latest.body.items).toEqual([read.body]);
+      expect(latest.body.nextCursor).toBeNull();
+      expect(latest.body.conversation.preview).toEqual({ withdrawn: true });
+      expect(latest.text).not.toContain(text);
     }
     const retry = await owner.send(text, body.id).expect(200);
     expect(retry.body.content).toBeNull();
@@ -523,5 +564,6 @@ database('Private conversation messages', () => {
       .expect(200);
     expect(older.body.items.map((item) => item.id)).toEqual(ids.slice(0, 2));
     expect(older.body.nextCursor).toBeNull();
+    expect(older.body).not.toHaveProperty('conversation');
   });
 });

@@ -50,6 +50,7 @@ const role = {
 };
 const uuid = { type: 'string', format: 'uuid' };
 const conversation = { $ref: '#/components/schemas/Conversation' };
+const inboxConversation = { $ref: '#/components/schemas/InboxConversation' };
 const detail = {
   description: 'Conversation vue par le participant connecté',
   content: { 'application/json': { schema: conversation } },
@@ -87,6 +88,54 @@ export const conversationSchemas = {
           'Échéance exclusive du retrait, visible uniquement par l’auteur avant retrait. Masquer l’action dès cette échéance.',
       },
     },
+  },
+  InboxConversation: {
+    allOf: [
+      conversation,
+      {
+        type: 'object',
+        properties: {
+          preview: {
+            description:
+              'Dernier message par date puis identifiant décroissants. Aucun aperçu si le fil est vide, si le prénom est masqué ou si les échanges sont indisponibles. Consulter la liste ne marque aucun message comme lu.',
+            oneOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['withdrawn'],
+                properties: {
+                  withdrawn: {
+                    type: 'boolean',
+                    enum: [true],
+                    description: 'Afficher « Message retiré ».',
+                  },
+                },
+              },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['withdrawn', 'mine', 'text'],
+                properties: {
+                  withdrawn: { type: 'boolean', enum: [false] },
+                  mine: {
+                    type: 'boolean',
+                    description:
+                      'Envoi du compte connecté. Ne confirme ni la distribution ni la lecture.',
+                  },
+                  text: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 121,
+                    description:
+                      'Texte brut limité à 120 caractères, suivi de … en cas de coupure.',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
   },
   Conversation: {
     type: 'object',
@@ -237,13 +286,14 @@ export const conversationPaths = {
       responses: {
         200: {
           description:
-            'Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil. Une page de messages retirés ne suffit pas pour conclure que tout le fil est retiré.',
+            'Sans curseur, la réponse inclut la conversation et son aperçu éventuel calculé sur les mêmes messages. Le fil reste accessible avant le premier envoi. Avec un curseur, la réponse contient uniquement la page précédente et son curseur. Chaque page va du plus ancien au plus récent. Insérer la page avant les messages déjà affichés. nextCursor vaut null au début du fil. Une page de messages retirés ne suffit pas pour conclure que tout le fil est retiré.',
           content: {
             'application/json': {
               schema: {
                 type: 'object',
                 required: ['items', 'nextCursor'],
                 properties: {
+                  conversation: inboxConversation,
                   items: { type: 'array', items: message },
                   nextCursor: { ...uuid, nullable: true },
                 },
@@ -339,14 +389,17 @@ export const conversationPaths = {
       responses: {
         200: {
           description:
-            'Page de conversations. nextCursor vaut null sur la dernière page.',
+            'Seuls les fils avec au moins un message, même retiré, figurent dans la liste. Le filtre précède la pagination. nextCursor vaut null sur la dernière page.',
           content: {
             'application/json': {
               schema: {
                 type: 'object',
                 required: ['items', 'nextCursor'],
                 properties: {
-                  items: { type: 'array', items: conversation },
+                  items: {
+                    type: 'array',
+                    items: inboxConversation,
+                  },
                   nextCursor: { type: 'string', nullable: true },
                 },
               },
