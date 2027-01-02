@@ -177,7 +177,7 @@ database('Private conversation messages', () => {
   });
 
   it('keeps message text and private identifiers out of error logs and responses', async () => {
-    const { id, owner } = await pair();
+    const { id, owner, customer } = await pair();
     const content = 'Meet me\n    at the private address';
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const failure = jest
@@ -186,7 +186,13 @@ database('Private conversation messages', () => {
     try {
       const result = await owner.send(content).expect(500);
       expect(log).toHaveBeenCalled();
-      const output = JSON.stringify(log.mock.calls) + result.text;
+      failure.mockRejectedValueOnce(new Error(content));
+      const list = await request(app)
+        .get(inbox)
+        .query({ role: 'CUSTOMER' })
+        .set('Authorization', auth(customer))
+        .expect(500);
+      const output = JSON.stringify(log.mock.calls) + result.text + list.text;
       expect(output).not.toContain('Meet me');
       expect(output).not.toContain('private address');
       expect(output).not.toContain(id);
@@ -237,7 +243,22 @@ database('Private conversation messages', () => {
       .set('Authorization', auth(customer))
       .expect(200);
     expect(page.body.items[0].updatedAt).toBe(reply.body.createdAt);
-    expect(page.text).not.toContain('Private');
+    expect(page.body.items[0].preview).toEqual({
+      withdrawn: false,
+      mine: false,
+      text: 'Private reply',
+    });
+    expect(page.text).not.toContain(content);
+    expect(page.text).not.toContain(reply.body.id);
+    expect(page.text).not.toContain(customer);
+    await recipient.withdraw(reply.body.id).expect(204);
+    const removed = await request(app)
+      .get(inbox)
+      .query({ role: 'CUSTOMER' })
+      .set('Authorization', auth(customer))
+      .expect(200);
+    expect(removed.body.items[0].preview).toEqual({ withdrawn: true });
+    expect(removed.text).not.toContain('Private');
     expect((await owner.list().expect(200)).body.items).toHaveLength(2);
   });
 

@@ -8,3 +8,8 @@ export interface IConversationDto {
     firstName: string | null;
   };
 }
+
+export interface IInboxConversationDto extends IConversationDto {
+  preview?:
+    { withdrawn: true } | { withdrawn: false; mine: boolean; text: string };
+}

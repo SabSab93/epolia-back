@@ -137,6 +137,104 @@ database('Private conversation inboxes', () => {
     ]);
   });
 
+  it('limits previews to the last message of each visible thread in the selected inbox', async () => {
+    const owner = await customer();
+    const student = await directoryStudent('Lena');
+    const other = await directoryStudent('Lou');
+    const { body: first } = await open(owner, student.id).expect(200);
+    const { body: second } = await open(owner, other.id).expect(200);
+    const [low, high] = [randomUUID(), randomUUID()].sort();
+    const createdAt = new Date();
+    const text = '🙂'.repeat(120);
+    await prisma.message.createMany({
+      data: [
+        {
+          conversationId: first.id,
+          senderUserId: student.id,
+          id: high,
+          content: text + 'private tail',
+          createdAt,
+        },
+        {
+          conversationId: first.id,
+          senderUserId: owner,
+          id: low,
+          content: 'Previous',
+          createdAt,
+        },
+        {
+          conversationId: second.id,
+          senderUserId: owner,
+          content: 'Hello\nthere',
+          createdAt,
+        },
+      ],
+    });
+
+    const page = await read(owner, 'CUSTOMER').query({ limit: 1 }).expect(200);
+    expect(page.headers['cache-control']).toBe('private, no-store');
+    const next = await read(owner, 'CUSTOMER')
+      .query({ cursor: page.body.nextCursor, limit: 1 })
+      .expect(200);
+    expect([...page.body.items, ...next.body.items]).toEqual(
+      expect.arrayContaining([
+        {
+          ...first,
+          preview: { withdrawn: false, mine: false, text: text + '…' },
+        },
+        {
+          ...second,
+          preview: { withdrawn: false, mine: true, text: 'Hello there' },
+        },
+      ]),
+    );
+    expect((await read(student.id, 'STUDENT')).body.items[0].preview).toEqual({
+      withdrawn: false,
+      mine: true,
+      text: text + '…',
+    });
+    expect((await read(owner, 'CUSTOMER', first.id)).body).toEqual(first);
+    expect((await read(await customer(), 'CUSTOMER')).body.items).toEqual([]);
+    await prisma.message.update({
+      where: { id: high },
+      data: { deletedAt: new Date() },
+    });
+    for (const [id, role] of [
+      [owner, 'CUSTOMER'],
+      [student.id, 'STUDENT'],
+    ]) {
+      const list = await read(id, role).expect(200);
+      expect(
+        list.body.items.find((row: { id: string }) => row.id === first.id)
+          .preview,
+      ).toEqual({ withdrawn: true });
+      expect(list.text).not.toContain('Previous');
+      expect(list.text).not.toContain('private tail');
+    }
+  });
+
+  it('omits previews when the identity disappears or exchanges are suspended', async () => {
+    const owner = await customer();
+    const { id } = await directoryStudent('Lena');
+    const { body } = await open(owner, id).expect(200);
+    await prisma.message.create({
+      data: {
+        conversationId: body.id,
+        senderUserId: owner,
+        content: 'Private',
+      },
+    });
+    for (const status of ['DRAFT', 'SUSPENDED'] as const) {
+      await prisma.studentProfile.update({
+        where: { userId: id },
+        data: { status },
+      });
+      const page = await read(owner, 'CUSTOMER').expect(200);
+      expect(page.body.items[0]).not.toHaveProperty('preview');
+      expect(page.text).not.toContain('Private');
+    }
+  });
+
   it('finds a thread created before a withdrawal while waiting for the profile lock', async () => {
     const owner = await customer();
     const { id } = await directoryStudent('Lena');
@@ -211,6 +309,26 @@ database('Private conversation inboxes', () => {
     expect(
       (await read(dual.id, 'STUDENT').expect(200)).body.items,
     ).toMatchObject([{ id: received.body.id }]);
+    await prisma.message.createMany({
+      data: [
+        {
+          conversationId: received.body.id,
+          senderUserId: owner,
+          content: 'Only student',
+        },
+        {
+          conversationId: initiated.body.id,
+          senderUserId: dual.id,
+          content: 'Only customer',
+        },
+      ],
+    });
+    expect(
+      (await read(dual.id, 'STUDENT')).body.items.map((row) => row.preview),
+    ).toEqual([{ withdrawn: false, mine: false, text: 'Only student' }]);
+    expect(
+      (await read(dual.id, 'CUSTOMER')).body.items.map((row) => row.preview),
+    ).toEqual([{ withdrawn: false, mine: true, text: 'Only customer' }]);
     await prisma.studentProfile.update({
       where: { userId: dual.id },
       data: { status: 'SUSPENDED' },

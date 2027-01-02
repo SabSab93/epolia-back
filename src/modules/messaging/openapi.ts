@@ -88,6 +88,54 @@ export const conversationSchemas = {
       },
     },
   },
+  InboxConversation: {
+    allOf: [
+      conversation,
+      {
+        type: 'object',
+        properties: {
+          preview: {
+            description:
+              'Dernier message par date puis identifiant décroissants. Aucun aperçu si le fil est vide, si le prénom est masqué ou si les échanges sont indisponibles. Consulter la liste ne marque aucun message comme lu.',
+            oneOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['withdrawn'],
+                properties: {
+                  withdrawn: {
+                    type: 'boolean',
+                    enum: [true],
+                    description: 'Afficher « Message retiré ».',
+                  },
+                },
+              },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['withdrawn', 'mine', 'text'],
+                properties: {
+                  withdrawn: { type: 'boolean', enum: [false] },
+                  mine: {
+                    type: 'boolean',
+                    description:
+                      'Envoi du compte connecté. Ne confirme ni la distribution ni la lecture.',
+                  },
+                  text: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 121,
+                    description:
+                      'Texte brut limité à 120 caractères, suivi de … en cas de coupure.',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  },
   Conversation: {
     type: 'object',
     required: ['id', 'createdAt', 'updatedAt', 'status', 'counterpart'],
@@ -346,7 +394,10 @@ export const conversationPaths = {
                 type: 'object',
                 required: ['items', 'nextCursor'],
                 properties: {
-                  items: { type: 'array', items: conversation },
+                  items: {
+                    type: 'array',
+                    items: { $ref: '#/components/schemas/InboxConversation' },
+                  },
                   nextCursor: { type: 'string', nullable: true },
                 },
               },

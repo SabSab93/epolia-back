@@ -16,6 +16,7 @@ import {
   recipientId,
 } from '@/modules/messaging/conversation-input';
 import {
+  addInboxPreviews,
   conversationSelect as select,
   conversationView,
 } from '@/modules/messaging/conversation-view';
@@ -74,21 +75,30 @@ conversationsRouter.get('/conversations', async (request, response) => {
   const user = getAuthUser(response);
   const filter = inbox(user, request.query.role);
   const limit = pageSize(request.query.limit);
-  const rows = await prisma.conversation.findMany({
-    where: { ...filter, ...afterActivity(request.query.cursor) },
-    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-    take: limit + 1,
-    select,
-  });
-
-  const hasMore = rows.length > limit;
-  if (hasMore) rows.pop();
-  const last = rows.at(-1);
-  response.json({
-    items: rows.map((row) => conversationView(row, user.id)),
-    nextCursor:
-      hasMore && last ? last.updatedAt.toISOString() + '_' + last.id : null,
-  });
+  const where = { ...filter, ...afterActivity(request.query.cursor) };
+  // Resolve visibility, activity and previews against the same snapshot.
+  const page = await prisma.$transaction(
+    async (tx) => {
+      const rows = await tx.conversation.findMany({
+        where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        select,
+      });
+      const hasMore = rows.length > limit;
+      if (hasMore) rows.pop();
+      const last = rows.at(-1);
+      const items = rows.map((row) => conversationView(row, user.id));
+      await addInboxPreviews(tx, items, user.id);
+      return {
+        items,
+        nextCursor:
+          hasMore && last ? last.updatedAt.toISOString() + '_' + last.id : null,
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
+  response.json(page);
 });
 
 conversationsRouter.get('/conversations/:id', async (request, response) => {
