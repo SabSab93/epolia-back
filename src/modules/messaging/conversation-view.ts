@@ -47,6 +47,17 @@ export function conversationView(
   };
 }
 
+const graphemes = new Intl.Segmenter('fr');
+
+// The first character beyond the limit can still be part of an emoji or accent.
+function previewText(text: string) {
+  const chars = Array.from(text);
+  if (chars.length <= 120) return text;
+  const limit = chars.slice(0, 120).join('').length;
+  const end = graphemes.segment(text).containing(limit)?.index ?? 0;
+  return text.slice(0, end) + '…';
+}
+
 // Only use IDs from the authorized page. One indexed lookup per thread in a
 // single query, even when histories are long. Mask removed content in SQL.
 export async function addInboxPreviews(
@@ -84,11 +95,10 @@ export async function addInboxPreviews(
     if (text === null) {
       item.preview = { withdrawn: true };
     } else if (text.trim()) {
-      const chars = Array.from(text);
       item.preview = {
         withdrawn: false,
         mine,
-        text: chars.length > 120 ? chars.slice(0, 120).join('') + '…' : text,
+        text: previewText(text),
       };
     }
   }

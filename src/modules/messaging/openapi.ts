@@ -50,6 +50,7 @@ const role = {
 };
 const uuid = { type: 'string', format: 'uuid' };
 const conversation = { $ref: '#/components/schemas/Conversation' };
+const inboxConversation = { $ref: '#/components/schemas/InboxConversation' };
 const detail = {
   description: 'Conversation vue par le participant connecté',
   content: { 'application/json': { schema: conversation } },
@@ -387,7 +388,7 @@ export const conversationPaths = {
       responses: {
         200: {
           description:
-            'Page de conversations. nextCursor vaut null sur la dernière page.',
+            'Seuls les fils avec au moins un message, même retiré, figurent dans la liste. Le filtre précède la pagination. nextCursor vaut null sur la dernière page.',
           content: {
             'application/json': {
               schema: {
@@ -396,7 +397,7 @@ export const conversationPaths = {
                 properties: {
                   items: {
                     type: 'array',
-                    items: { $ref: '#/components/schemas/InboxConversation' },
+                    items: inboxConversation,
                   },
                   nextCursor: { type: 'string', nullable: true },
                 },
@@ -418,7 +419,11 @@ export const conversationPaths = {
         { name: 'id', in: 'path', required: true, schema: uuid },
       ],
       responses: {
-        200: detail,
+        200: {
+          description:
+            'Le fil reste accessible avant le premier envoi. Un aperçu autorisé permet de mettre à jour la liste au retour.',
+          content: { 'application/json': { schema: inboxConversation } },
+        },
         ...errors,
         404: {
           description:

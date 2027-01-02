@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Router, type ErrorRequestHandler } from 'express';
 import { AppError } from '@/errors/app-error';
 import { getAuthUser } from '@/modules/auth/auth-user';
@@ -71,13 +72,14 @@ conversationsRouter.post('/conversations', async (request, response) => {
 
 conversationsRouter.use(messagesRouter);
 
-conversationsRouter.get('/conversations', async (request, response) => {
-  const user = getAuthUser(response);
-  const filter = inbox(user, request.query.role);
-  const limit = pageSize(request.query.limit);
-  const where = { ...filter, ...afterActivity(request.query.cursor) };
-  // Resolve visibility, activity and previews against the same snapshot.
-  const page = await prisma.$transaction(
+// Both the list and the detail used on return share one projection.
+// Resolve visibility, activity and previews against the same snapshot.
+function conversationPage(
+  where: Prisma.ConversationWhereInput,
+  viewerId: string,
+  limit: number,
+) {
+  return prisma.$transaction(
     async (tx) => {
       const rows = await tx.conversation.findMany({
         where,
@@ -88,8 +90,8 @@ conversationsRouter.get('/conversations', async (request, response) => {
       const hasMore = rows.length > limit;
       if (hasMore) rows.pop();
       const last = rows.at(-1);
-      const items = rows.map((row) => conversationView(row, user.id));
-      await addInboxPreviews(tx, items, user.id);
+      const items = rows.map((row) => conversationView(row, viewerId));
+      await addInboxPreviews(tx, items, viewerId);
       return {
         items,
         nextCursor:
@@ -98,23 +100,35 @@ conversationsRouter.get('/conversations', async (request, response) => {
     },
     { isolationLevel: 'RepeatableRead' },
   );
-  response.json(page);
+}
+
+conversationsRouter.get('/conversations', async (request, response) => {
+  const user = getAuthUser(response);
+  const filter = inbox(user, request.query.role);
+  const limit = pageSize(request.query.limit);
+  const where = {
+    ...filter,
+    ...afterActivity(request.query.cursor),
+    // A withdrawn message still counts. Opening a profile alone does not.
+    messages: { some: {} },
+  };
+  response.json(await conversationPage(where, user.id, limit));
 });
 
 conversationsRouter.get('/conversations/:id', async (request, response) => {
   const user = getAuthUser(response);
   const filter = inbox(user, request.query.role);
-  const row = await prisma.conversation.findFirst({
-    where: { ...filter, id: conversationId(request.params.id) },
-    select,
-  });
+  const where = { ...filter, id: conversationId(request.params.id) };
+  const {
+    items: [row],
+  } = await conversationPage(where, user.id, 1);
   if (!row)
     throw new AppError(
       404,
       'CONVERSATION_NOT_FOUND',
       'This conversation is unavailable. Return to your inbox.',
     );
-  response.json(conversationView(row, user.id));
+  response.json(row);
 });
 
 // A database error can contain message text, including lines resembling stack frames.
